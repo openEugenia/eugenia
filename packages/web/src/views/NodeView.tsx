@@ -1,7 +1,9 @@
 /**
  * Page of a node (§9.2, views 2 and 3): category (description, subcategories, knowledge),
- * atomic knowledge (statement, sources, flashcards), flashcard (question, answer, mastery),
- * library source (bibliographic record, file, knowledge drawn from it).
+ * atomic knowledge (statement, sources, flashcards), flashcard (question, answer, the answers
+ * given to it in the quizzes, mastery), library source (bibliographic record, file, knowledge
+ * drawn from it). Every action on the node is here: in the unified graph, it is the window of a
+ * card. Its visibility badge makes it public or private in one click.
  */
 import { useMemo, useState, type ReactNode } from "react";
 import {
@@ -17,12 +19,13 @@ import {
   Link2,
   MessageCircleQuestion,
   MessageSquare,
+  MessagesSquare,
   MoveRight,
+  Network,
   Paperclip,
   Pencil,
   Plus,
   RefreshCw,
-  Shield,
   StickyNote,
   Trash2,
 } from "lucide-react";
@@ -71,15 +74,10 @@ import { CategorySources, SourceFiling, SourceIndexPanel } from "../components/S
 import {
   DeleteDialog,
   moveWithConfirmation,
-  VisibilityDialog,
+  VisibilityToggle,
 } from "../components/NodeActions.tsx";
-import {
-  formatDate,
-  formatDateTime,
-  formatPercent,
-  formatShortDate,
-  plural,
-} from "../lib/format.ts";
+import { QuizAnswers } from "../components/QuizAnswers.tsx";
+import { formatDate, formatPercent, formatShortDate, plural } from "../lib/format.ts";
 import { openAttachment, useCanEdit, useDerived, useIsOwner, useText } from "../lib/hooks.ts";
 import { branchMasteryMap, type BranchMastery } from "../lib/mastery.ts";
 import { href } from "../lib/router.ts";
@@ -179,6 +177,7 @@ function FlashcardBody({ node, body }: { node: WikiNode; body: string }) {
             </button>
           )}
         </div>
+        <QuizAnswers cardId={node.id} detailed />
       </div>
       {statement !== undefined && (
         <div className="card-face__block oe-card">
@@ -228,30 +227,6 @@ function FlashcardBody({ node, body }: { node: WikiNode; body: string }) {
               }}
               height={200}
             />
-          )}
-          {events.length > 0 && (
-            <details>
-              <summary className="small">Evaluation history</summary>
-              <table className="chart-table">
-                <thead>
-                  <tr>
-                    <th>Date</th>
-                    <th>Score</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {[...events].reverse().map((e, i) => (
-                    <tr key={`${e.at}-${i}`}>
-                      <td>
-                        {formatDateTime(e.at)}{" "}
-                        {e.self ? <span className="muted">(self-assessment)</span> : null}
-                      </td>
-                      <td>{formatPercent(e.score)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </details>
           )}
         </section>
       )}
@@ -496,7 +471,7 @@ export function NodeView({ id }: { id: string }) {
   const node = derived.tree.nodes.get(id);
   const content = useText(node && !node.virtual ? node.indexPath : undefined);
   const settings = useSettings((s) => s.settings);
-  const [dialog, setDialog] = useState<"visibility" | "delete" | "move" | null>(null);
+  const [dialog, setDialog] = useState<"delete" | "move" | null>(null);
   const branch = useMemo(
     () => branchMasteryMap(derived.tree, derived.mastery),
     [derived.tree, derived.mastery],
@@ -562,7 +537,7 @@ export function NodeView({ id }: { id: string }) {
             <span style={{ display: "inline-flex", gap: "0.35rem", alignItems: "center" }}>
               <TypeIcon node={node} /> {typeLabel(node)}
             </span>
-            {owner && <VisibilityBadge visibility={node.isPublic ? "public" : "private"} />}
+            {owner && <VisibilityToggle node={node} />}
             {isRecord && <RecordBadge />}
             {node.type === "knowledge" && !node.sourced && <UnsourcedBadge />}
             {node.tags.map((tag) => (
@@ -618,12 +593,13 @@ export function NodeView({ id }: { id: string }) {
             <Layers aria-hidden="true" /> Flashcard
           </a>
         )}
-        {editable && isSource && (
+        {editable && (isSource ? !isRecord : node.type === "category") && (
           <a
             className="oe-button oe-button--ghost oe-button--sm"
             href={href({ name: "extract", id: node.id })}
           >
-            <Highlighter aria-hidden="true" /> Extract knowledge
+            <Highlighter aria-hidden="true" />{" "}
+            {isSource ? "Extract knowledge" : "Extract knowledge from a text"}
           </a>
         )}
         {owner && cards.length > 0 && (
@@ -642,6 +618,14 @@ export function NodeView({ id }: { id: string }) {
             <MessageSquare aria-hidden="true" /> Discuss
           </a>
         )}
+        {editable && (
+          <a
+            className="oe-button oe-button--ghost oe-button--sm"
+            href={href({ name: "discussion", about: node.id, kind: "note" })}
+          >
+            <StickyNote aria-hidden="true" /> Quick note
+          </a>
+        )}
         {node.type === "category" && (node.childIds.length > 0 || isRoot) && (
           <a
             className="oe-button oe-button--ghost oe-button--sm"
@@ -650,15 +634,16 @@ export function NodeView({ id }: { id: string }) {
             <MessageCircleQuestion aria-hidden="true" /> Questions
           </a>
         )}
+        {node.type === "category" && !isRoot && node.childIds.length > 0 && (
+          <a
+            className="oe-button oe-button--ghost oe-button--sm"
+            href={href({ name: "graph", id: node.id })}
+          >
+            <Network aria-hidden="true" /> Graph of this branch
+          </a>
+        )}
         {editable && (
           <>
-            <button
-              type="button"
-              className="oe-button oe-button--ghost oe-button--sm"
-              onClick={() => setDialog("visibility")}
-            >
-              <Shield aria-hidden="true" /> {node.isPublic ? "Make private" : "Make public"}
-            </button>
             {movable && (
               <button
                 type="button"
@@ -893,14 +878,24 @@ export function NodeView({ id }: { id: string }) {
         <section className="section">
           <div className="section__head">
             <h2>Discussions</h2>
-            {editable && (
-              <a
-                className="oe-button oe-button--ghost oe-button--sm"
-                href={href({ name: "discussion", about: node.id })}
-              >
-                <MessageSquare aria-hidden="true" /> New discussion
-              </a>
-            )}
+            <div className="actions">
+              {node.type === "category" && !isRoot && (
+                <a
+                  className="oe-button oe-button--ghost oe-button--sm"
+                  href={href({ name: "discussions", category: node.id })}
+                >
+                  <MessagesSquare aria-hidden="true" /> Discussions of this branch
+                </a>
+              )}
+              {editable && (
+                <a
+                  className="oe-button oe-button--ghost oe-button--sm"
+                  href={href({ name: "discussion", about: node.id })}
+                >
+                  <MessageSquare aria-hidden="true" /> New discussion
+                </a>
+              )}
+            </div>
           </div>
           {discussions.length === 0 ? (
             <p className="muted small">No discussion about this page.</p>
@@ -910,9 +905,6 @@ export function NodeView({ id }: { id: string }) {
         </section>
       )}
 
-      {dialog === "visibility" && (
-        <VisibilityDialog node={node} open onClose={() => setDialog(null)} />
-      )}
       {dialog === "delete" && <DeleteDialog node={node} open onClose={() => setDialog(null)} />}
       {dialog === "move" && (
         <NodePicker

@@ -5,7 +5,7 @@ import {
   installFakeMistral,
   type FakeRepo,
 } from "./fakes.ts";
-import { demoRepos, saveSettings, sidebar, TOKEN } from "./fixtures.ts";
+import { browse, demoRepos, saveSettings, sidebar, TOKEN } from "./fixtures.ts";
 
 async function openOwner(
   page: Page,
@@ -41,7 +41,9 @@ test.describe("owner", () => {
     await expect(page.locator(".app-bar")).not.toContainText("Read-only");
   });
 
-  test("works from the unified graph alone: select, open a card, act on it", async ({ page }) => {
+  test("works from the unified graph alone: select, open the page of a card, act on it", async ({
+    page,
+  }) => {
     const repos = await demoRepos();
     await openOwner(page, repos);
     const graph = page.locator(".graph-canvas");
@@ -54,21 +56,26 @@ test.describe("owner", () => {
       await page.getByRole("button", { name: "Show everything" }).click();
       await card(title).click();
     };
-    /** Opens the window of the active card, with all its actions (from its button). */
+    /** The window over the graph: the page of a card, or an activity. */
+    const sheet = page.locator("dialog.modal--sheet[open]");
+    /** Opens the page of the active card (from its button). */
     const open = async (title: string | RegExp) => {
       await card(title)
-        .getByRole("button", { name: /^All the actions on / })
+        .getByRole("button", { name: /^Open the page of / })
         .click();
-      return page.getByRole("dialog");
+      return sheet;
     };
-    // The focus is selected: its content, but no action — they are all in its window.
+    // The focus is selected: its content, but no action — they are all on its page.
     await expect(card(/^Demo wiki$/).locator(".graph-card__description")).toBeVisible();
-    await expect(graph.getByRole("group", { name: "Actions on Demo wiki" })).toHaveCount(0);
-    let details = await open(/^Demo wiki$/);
-    await expect(details.getByRole("group", { name: "Actions on Demo wiki" })).toBeVisible();
-    await expect(details.getByRole("link", { name: "Library", exact: true })).toBeVisible();
+    await expect(graph.getByRole("link", { name: "Edit", exact: true })).toHaveCount(0);
+    let window = await open(/^Demo wiki$/);
+    await expect(window.getByRole("heading", { name: "Page · Demo wiki", level: 2 })).toBeVisible();
+    await expect(window.getByRole("link", { name: "Edit", exact: true })).toBeVisible();
+    await expect(window.getByRole("link", { name: "Questions", exact: true })).toBeVisible();
+    // A single window: the page of the card.
+    await expect(page.locator("dialog[open]")).toHaveCount(1);
     await page.keyboard.press("Escape");
-    await expect(details).toBeHidden();
+    await expect(sheet).toHaveCount(0);
     // Only the links of the tree are drawn.
     await expect(graph.locator(".react-flow__edge")).toHaveCount(
       await graph
@@ -82,12 +89,24 @@ test.describe("owner", () => {
     await expect(card(/^Lilith$/).locator(".knowledge")).toContainText(
       "female demon of Jewish tradition",
     );
-    // A double click opens a card too; its window has what its page offers.
+    // The answers given in the quizzes are in the flashcards: how many on the card, the latest
+    // ones once it is active, all of them on its page with Eugenia's feedback.
+    const flashcard = card(/^What is the name of the female demon/);
+    await expect(flashcard.locator(".graph-card__summary")).toContainText("1 answer · last 30%");
+    await pick(/^What is the name of the female demon/);
+    await expect(flashcard.locator(".quiz-answer")).toContainText("I think it is Lilita the Pita");
+    await page.keyboard.press("Space");
+    await expect(sheet.locator(".quiz-answer")).toContainText("I think it is Lilita the Pita");
+    await expect(sheet.locator(".quiz-answer")).toContainText("The answer is incorrect");
+    await page.keyboard.press("Escape");
+    // …and the quizzes have no card of their own.
+    await pick(/^Religion and beliefs$/);
+    await expect(card(/^Quiz — /)).toHaveCount(0);
+    // A double click opens the page of a card too: everything about it, every action on it.
     await card(/^Lilith$/).dblclick();
-    details = page.getByRole("dialog", { name: "Lilith" });
-    await expect(details.getByRole("link", { name: "Open the page", exact: true })).toBeVisible();
-    await expect(details.getByRole("link", { name: "Quick note" })).toBeVisible();
-    await expect(details.getByText("Embedding vector")).toBeVisible();
+    await expect(sheet.getByRole("heading", { name: "Page · Lilith", level: 2 })).toBeVisible();
+    await expect(sheet.getByRole("link", { name: "Quick note" })).toBeVisible();
+    await expect(sheet.getByText("Embedding vector")).toBeVisible();
     await page.keyboard.press("Escape");
     // Coming back to the graph: the active card is the one left.
     await page.reload();
@@ -95,15 +114,15 @@ test.describe("owner", () => {
       graph.locator(".react-flow__node:has(.graph-card.is-selected) .graph-card__title"),
     ).toHaveText("Lilith");
 
-    // A source shows the parts of its index; a part proposes its knowledge, added in one click
-    // to the category of the source.
-    await page.goto("?repo=alice/eugenia-wiki#/graph?root=01M6BSZRC0GMZD0N3KYADANR5K");
+    // A source shows the parts of its index; the page of a part proposes its knowledge, added in
+    // one click to the category of the source.
+    await page.goto("?repo=alice/eugenia-wiki&view=/graph&root=01M6BSZRC0GMZD0N3KYADANR5K");
     await expect(page.getByRole("heading", { name: "Astronomy", level: 1 })).toBeVisible();
     await pick("Wikipedia: Black Moon Lilith");
     await pick("Mean and true Black Moon");
     await expect(card("Mean and true Black Moon").getByRole("button")).toHaveCount(1);
-    details = await open("Mean and true Black Moon");
-    await details.getByRole("button", { name: "Add it to my wiki" }).click();
+    window = await open("Mean and true Black Moon");
+    await window.getByRole("button", { name: "Add it to my wiki" }).click();
     await expect(page.getByText("1 knowledge item added to your wiki.")).toBeVisible();
     expect(repos.privateRepo.log()[0]).toBe(
       'Knowledge "Difference between mean and true Black Moon", from "Wikipedia: Black Moon Lilith"',
@@ -112,12 +131,15 @@ test.describe("owner", () => {
     await pick(/^Astronomy$/);
     await expect(card("Difference between mean and true Black Moon")).toBeVisible();
 
-    // Dialogs open from the cards; the graph stays.
+    // The dialogs of a page open over it; the graph stays.
     await pick(/^Black Moon$/);
-    details = await open(/^Black Moon$/);
-    await details.getByRole("button", { name: "Move" }).click();
-    await expect(page.getByRole("dialog")).toContainText('Move "Black Moon" under');
+    window = await open(/^Black Moon$/);
+    await window.getByRole("button", { name: "Move" }).click();
+    await expect(page.getByRole("dialog", { name: /^Move "Black Moon" under/ })).toBeVisible();
     await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: /^Move "Black Moon" under/ })).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
 
     // The menu: everything else the app does, from the graph.
     await page.getByRole("button", { name: "Menu" }).click();
@@ -125,11 +147,18 @@ test.describe("owner", () => {
     for (const name of ["Library", "Discussions", "Dashboard", "Settings", "Quick note"]) {
       await expect(menu.getByRole("link", { name, exact: true })).toBeVisible();
     }
+    // Its search: the results in a window over the graph, in the address.
+    const url = page.url();
     await menu.getByRole("searchbox", { name: "Search the wiki" }).fill("Lilith");
     await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(/#\/search\?q=Lilith/);
-    await page.goBack();
-    await expect(page.getByRole("heading", { name: "Astronomy", level: 1 })).toBeVisible();
+    const results = page.getByRole("dialog", { name: "Search" });
+    await expect(results.getByRole("link", { name: /^Lilith/ }).first()).toBeVisible();
+    await expect(page).toHaveURL(
+      /\?repo=alice\/eugenia-wiki&view=\/graph&root=[^&]+&at=[^&]+&open=\/search%3Fq%3DLilith$/,
+    );
+    await results.getByRole("button", { name: "Back to the graph" }).click();
+    await expect(results).toBeHidden();
+    await expect(page).toHaveURL(url);
 
     // The side tree is optional, and stays hidden once hidden.
     await page.getByRole("button", { name: "Hide the side tree" }).click();
@@ -209,6 +238,17 @@ test.describe("owner", () => {
     // Only the branch, the siblings of the active card and its children are shown.
     await expect(card(/^Science$/)).toHaveCount(1);
     await expect(card(/^Astronomy$/)).toHaveCount(0);
+    // Its siblings stay right above and below it, however many children it has.
+    const gap = async () => {
+      const a = (await active.boundingBox())!;
+      const others = await graph.locator(".react-flow__node:not(:has(.is-selected))").all();
+      const boxes = await Promise.all(others.map((n) => n.boundingBox()));
+      const column = boxes.filter((b) => b && Math.abs(b.x - a.x) < 1);
+      return Math.min(
+        ...column.map((b) => Math.max(b!.y - (a.y + a.height), a.y - (b!.y + b!.height))),
+      );
+    };
+    await expect.poll(gap).toBeLessThan(20);
     await page.keyboard.press("ArrowRight");
     await expect(title).not.toHaveText("Religion and beliefs");
     await expect(card(/^Science$/)).toHaveCount(0);
@@ -217,14 +257,14 @@ test.describe("owner", () => {
     await expect(graph.locator(".graph-edge.is-branch")).toHaveCount(2);
     await centered();
 
-    // Space: the active card in a window, with its actions.
+    // Space: the page of the active card, in a window over the graph.
     const name = (await activeTitle())!;
     await page.keyboard.press("Space");
-    const details = page.getByRole("dialog", { name });
-    await expect(details).toBeVisible();
-    await expect(details.getByRole("link", { name: "Open the page", exact: true })).toBeVisible();
+    const window = page.getByRole("dialog", { name: `Page · ${name}` });
+    await expect(window).toBeVisible();
+    await expect(window.getByRole("heading", { name, level: 1 })).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(details).toBeHidden();
+    await expect(window).toBeHidden();
     // M: the menu of the wiki, its search field first.
     await page.keyboard.press("m");
     const menu = page.getByRole("dialog", { name: "Menu" });
@@ -241,57 +281,194 @@ test.describe("owner", () => {
     await expect(title).toHaveText("Science");
     await centered();
     await expect.poll(() => spread(root, science)).toBeLessThan(1.5);
-    await reach("Religion and beliefs");
+    // A single layout: no choice of it.
+    await expect(page.getByRole("button", { name: "Concentric" })).toHaveCount(0);
+  });
+
+  test("does every activity from the graph: edit, quiz, extract, browse, follow a link", async ({
+    page,
+  }) => {
+    const repos = await demoRepos();
+    await openOwner(page, repos);
+    const graph = page.locator(".graph-canvas");
+    const card = (title: RegExp) =>
+      graph
+        .locator(".react-flow__node")
+        .filter({ has: page.locator(".graph-card__title", { hasText: title }) });
+    const title = graph.locator(
+      ".react-flow__node:has(.graph-card.is-selected) .graph-card__title",
+    );
+    /** The address of the graph alone: its active card, no window open. */
+    const graphAlone = /\?repo=alice\/eugenia-wiki&at=[^&]+$/;
+    /** The window over the graph: the page of a card, or an activity. */
+    const sheet = page.locator("dialog.modal--sheet[open]");
+    const back = () => sheet.getByRole("button", { name: "Back to the graph" }).click();
+    /** Makes a card active (the whole graph shown first), then opens its page (space bar). */
+    const open = async (name: RegExp) => {
+      await page.getByRole("button", { name: "Show everything" }).click();
+      await card(name).click();
+      await page.keyboard.press("Space");
+      await expect(sheet.getByRole("heading", { name, level: 1 })).toBeVisible();
+      return sheet;
+    };
+
+    // Edit from the page of a card: the editor in its place, then back to the card.
+    await (await open(/^History$/)).getByRole("link", { name: "Edit", exact: true }).click();
+    await expect(sheet.getByRole("heading", { name: "Edit · History", level: 2 })).toBeVisible();
+    await sheet.locator(".cm-content").click();
+    await page.keyboard.type("The great dates of history.");
+    await sheet.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(title).toHaveText("History");
+    await expect(card(/^History$/)).toContainText("The great dates of history.");
+    await expect(page).toHaveURL(/\?repo=alice\/eugenia-wiki&at=01M6CEJY409R5NH5S6H1J8AM6Q$/);
+
+    // A quiz, as a conversation in the window; Escape does not lose it.
+    await (
+      await open(/^Religion and beliefs$/)
+    )
+      .getByRole("link", { name: "Quiz", exact: true })
+      .click();
+    await expect(
+      sheet.getByRole("heading", { name: "Quiz · Religion and beliefs", level: 2 }),
+    ).toBeVisible();
+    await sheet.getByLabel(/Self-assessment/).check();
+    await sheet.getByRole("button", { name: "Start" }).click();
+    await expect(sheet.getByRole("button", { name: "Reveal the answer" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(sheet.getByRole("button", { name: "Reveal the answer" })).toBeVisible();
+    await back();
+
+    // An extraction proposed from a category.
+    await (
+      await open(/^Religion and beliefs$/)
+    )
+      .getByRole("link", { name: "Extract knowledge from a text" })
+      .click();
+    await expect(
+      sheet.getByRole("heading", { name: "Extract knowledge · Religion and beliefs", level: 2 }),
+    ).toBeVisible();
+    await back();
+
+    // A link in the page of a card moves the graph to the card it names, across branches.
+    await open(/^Religion and beliefs$/);
+    await page.keyboard.press("Escape");
+    const lilith = await open(/^Lilith$/);
+    await lilith.getByRole("link", { name: "Black Moon", exact: true }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(title).toHaveText("Black Moon");
+    await expect(card(/^Astronomy$/)).toHaveCount(1);
+    await expect(card(/^Religion and beliefs$/)).toHaveCount(0);
+
+    // The library from the menu; a source in it: the graph moves to it.
+    await page.keyboard.press("m");
+    await page.getByRole("dialog", { name: "Menu" }).getByRole("link", { name: "Library" }).click();
+    await expect(sheet.getByRole("heading", { name: "Library", level: 2 })).toBeVisible();
+    await sheet
+      .getByRole("link", { name: /^Wikipedia: Lilith/ })
+      .first()
+      .click();
+    await expect(sheet).toHaveCount(0);
+    await expect(title).toHaveText("Wikipedia: Lilith");
+    await expect(card(/^Religion and beliefs$/)).toHaveCount(1);
+
+    // Its page, over the graph.
+    await page.keyboard.press("Space");
+    await expect(
+      sheet.getByRole("heading", { name: "Page · Wikipedia: Lilith", level: 2 }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await expect(page).toHaveURL(graphAlone);
+  });
+
+  test("keeps the graph in the address: its active card, the page or the activity open", async ({
+    page,
+  }) => {
+    const repos = await demoRepos();
+    await openOwner(page, repos);
+    const graph = page.locator(".graph-canvas");
+    const card = (title: RegExp) =>
+      graph
+        .locator(".react-flow__node")
+        .filter({ has: page.locator(".graph-card__title", { hasText: title }) });
+    const title = graph.locator(
+      ".react-flow__node:has(.graph-card.is-selected) .graph-card__title",
+    );
+    const sheet = page.locator("dialog.modal--sheet[open]");
+    const heading = (name: string) => sheet.getByRole("heading", { name, level: 2 });
+    const religion = "01M6B8TE80FWZWZ9A13320JP2Z";
+    const history = "01M6CEJY409R5NH5S6H1J8AM6Q";
+    const at = (id: string, rest = "") => new RegExp(`\\?repo=alice/eugenia-wiki&at=${id}${rest}$`);
+
+    // The active card is in the address; moving through the graph adds no step to the history.
+    await page.getByRole("button", { name: "Show everything" }).click();
+    await card(/^Religion and beliefs$/).click();
+    await expect(page).toHaveURL(at(religion));
     await page.keyboard.press("ArrowRight");
     await expect(title).not.toHaveText("Religion and beliefs");
-
-    // Concentric layout: the root in the middle, each level on a circle, the branch on a ray.
-    await page.getByRole("button", { name: "Concentric" }).click();
-    await expect(page.getByRole("button", { name: "Concentric" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    await expect.poll(() => graph.locator(".graph-rings circle").count()).toBeGreaterThan(1);
-    /** Spread of the distances from the center of the root to these cards (0: on one circle). */
-    const roundness = async (...titles: RegExp[]) => {
-      const center = await middle(root);
-      const distances = await Promise.all(
-        titles.map(async (t) => {
-          const at = await middle(card(t));
-          return Math.hypot(at.x - center.x, at.y - center.y);
-        }),
-      );
-      return Math.max(...distances) - Math.min(...distances);
-    };
-    // (The cards move to their place, then stay.)
-    await expect
-      .poll(() =>
-        roundness(
-          /^Lilith$/,
-          /^Lilith, Adam's first wife$/,
-          /^Article on Lilith$/,
-          /^Wikipedia: Lilith$/,
-        ),
-      )
-      .toBeLessThan(1.5);
-    await expect.poll(() => spread(root, religion, active)).toBeLessThan(1.5);
-    await centered();
-    const center = await middle(root);
-    expect((await middle(religion)).x).toBeGreaterThan(center.x);
-    expect((await middle(active)).x).toBeGreaterThan((await middle(religion)).x);
-    // The keys work the same way there.
+    await expect(page).not.toHaveURL(at(religion));
     await page.keyboard.press("ArrowLeft");
+    await expect(page).toHaveURL(at(religion));
+
+    // The page of a card too: Back closes it, Forward opens it again.
+    await page.keyboard.press("Space");
+    await expect(heading("Page · Religion and beliefs")).toBeVisible();
+    await expect(page).toHaveURL(at(religion, `&open=/n/${religion}`));
+    await page.goBack();
+    await expect(sheet).toHaveCount(0);
+    await expect(page).toHaveURL(at(religion));
+    await page.goForward();
+    await expect(heading("Page · Religion and beliefs")).toBeVisible();
+
+    // An activity from it: one more step.
+    await sheet.getByRole("link", { name: "Quiz", exact: true }).click();
+    await expect(heading("Quiz · Religion and beliefs")).toBeVisible();
+    await expect(page).toHaveURL(at(religion, `&open=/n/${religion}/quiz`));
+    // Back, step by step: the page, the graph.
+    await page.goBack();
+    await expect(heading("Page · Religion and beliefs")).toBeVisible();
+    await page.goBack();
+    await expect(sheet).toHaveCount(0);
+    await expect(page).toHaveURL(at(religion));
+    // Forward again; closing goes back to the graph at once, leaving no step behind.
+    await page.goForward();
+    await page.goForward();
+    await expect(heading("Quiz · Religion and beliefs")).toBeVisible();
+    await sheet.getByRole("button", { name: "Back to the graph" }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(page).toHaveURL(at(religion));
+
+    // Following a link is a step of the history: Back returns to the card left.
+    await page.getByRole("button", { name: "Show everything" }).click();
+    await card(/^Lilith$/).click();
+    await page.keyboard.press("Space");
+    await sheet.getByRole("link", { name: "Black Moon", exact: true }).click();
+    await expect(title).toHaveText("Black Moon");
+    await page.goBack();
+    await expect(title).toHaveText("Lilith");
+    await expect(sheet).toHaveCount(0);
+
+    // Shared links: a card with its page open; an activity, its card active behind it.
+    await page.goto(`?repo=alice/eugenia-wiki&at=${religion}&open=/n/${religion}`);
+    await expect(heading("Page · Religion and beliefs")).toBeVisible();
     await expect(title).toHaveText("Religion and beliefs");
-    await page.keyboard.press("ArrowDown");
-    await expect(title).not.toHaveText("Religion and beliefs");
-    await expect.poll(() => spread(root, active)).toBeLessThan(1.5);
-    await centered();
-    // The layout is remembered.
-    await page.reload();
-    await expect(page.getByRole("button", { name: "Concentric" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await expect(page).toHaveURL(at(religion));
+    await page.goto(`?repo=alice/eugenia-wiki&open=/n/${history}/edit`);
+    await expect(heading("Edit · History")).toBeVisible();
+    await expect(title).toHaveText("History");
+    await sheet.getByRole("button", { name: "Back to the graph" }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(page).toHaveURL(at(history));
+
+    // A link of an earlier version, after a #, leads where it did.
+    await page.goto(`?repo=alice/eugenia-wiki#/n/${religion}`);
+    await expect(page).toHaveURL(new RegExp(`\\?repo=alice/eugenia-wiki&view=/n/${religion}$`));
+    await expect(
+      page.getByRole("heading", { name: "Religion and beliefs", level: 1 }),
+    ).toBeVisible();
   });
 
   test("switches from the public repository to the private one", async ({ page }) => {
@@ -326,7 +503,7 @@ test.describe("owner", () => {
   test("renames a page: folder renamed and incoming links rewritten", async ({ page }) => {
     const repos = await demoRepos();
     await openOwner(page, repos);
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6GAPFZ0FMHD7Q6JQAKK3PHP/edit");
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6GAPFZ0FMHD7Q6JQAKK3PHP/edit");
     await page.getByLabel("Title", { exact: true }).fill("Orbital apogee");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Orbital apogee", level: 1 })).toBeVisible();
@@ -348,7 +525,9 @@ test.describe("owner", () => {
   }) => {
     const repos = await demoRepos();
     await openOwner(page, repos);
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6CEJY409R5NH5S6H1J8AM6Q/new?type=knowledge");
+    await page.goto(
+      "?repo=alice/eugenia-wiki&view=/n/01M6CEJY409R5NH5S6H1J8AM6Q/new&type=knowledge",
+    );
     await page.getByLabel("Title", { exact: true }).fill("Battle of Marignano");
     await page.locator(".cm-content").first().click();
     await page.keyboard.type("The Battle of Marignano took place in 1515.");
@@ -383,14 +562,17 @@ test.describe("owner", () => {
   test("self-assessed quiz: the review is saved", async ({ page }) => {
     const repos = await demoRepos();
     await openOwner(page, repos);
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6B8TE80FWZWZ9A13320JP2Z/quiz");
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6B8TE80FWZWZ9A13320JP2Z/quiz");
     await page.getByLabel(/Self-assessment/).check();
     await page.getByRole("button", { name: "Start" }).click();
     await page.getByRole("button", { name: "Reveal the answer" }).click();
     await page.getByRole("button", { name: /1 — known/ }).click();
     // Below the feedback: the card opens or is edited in another tab, without leaving the quiz.
     const edit = page.getByRole("link", { name: "Edit the card" });
-    await expect(edit).toHaveAttribute("href", /^#\/n\/[^/]+\/edit$/);
+    await expect(edit).toHaveAttribute(
+      "href",
+      /^\?repo=alice\/eugenia-wiki&view=\/n\/[^/&]+\/edit$/,
+    );
     await expect(edit).toHaveAttribute("target", "_blank");
     await page.getByRole("button", { name: "Next question" }).click();
     await page.getByRole("button", { name: "Reveal the answer" }).click();
@@ -415,6 +597,13 @@ test.describe("owner", () => {
     expect(text).toContain("kind: quiz");
     expect(text).toContain('"role": "feedback", "score": 1, "self": true');
     expect(text).toContain('"score": 0, "self": true');
+    // The answers given are in the flashcards, the latest first.
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6BC89W0J04TZ0V9ZXT186H6");
+    const answers = page.locator(".quiz-answers .quiz-answer");
+    await expect(answers).toHaveCount(2);
+    await expect(answers.first()).toContainText("self-assessment");
+    await expect(answers.last()).toContainText("I think it is Lilita the Pita");
+    await expect(answers.last()).toContainText("The answer is incorrect");
   });
 
   test("offline: changes are queued, then sent when the network is back", async ({
@@ -442,17 +631,39 @@ test.describe("owner", () => {
     expect(repos.privateRepo.read("wiki/history/index.md")).toContain("Written offline.");
   });
 
-  test("makes a page public with its ancestors, after confirmation", async ({ page }) => {
+  test("makes a page public or private in one click on its icon", async ({ page }) => {
     const repos = await demoRepos();
     await openOwner(page, repos);
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6NAM9G0N4ZZ728SJECX39T3");
-    await page.getByRole("button", { name: "Make public" }).click();
-    await expect(page.getByText("Flashcards follow the visibility")).toBeVisible();
-    await expect(page.getByText("A public page cannot have a private ancestor")).toBeVisible();
-    const confirm = page.getByRole("dialog").getByRole("button", { name: "Make public" });
-    await expect(confirm).toBeDisabled();
-    await page.getByLabel(/I also make these/).check();
-    await confirm.click();
+    const graph = page.locator(".graph-canvas");
+    const card = (title: RegExp) =>
+      graph
+        .locator(".react-flow__node")
+        .filter({ has: page.locator(".graph-card__title", { hasText: title }) });
+    const title = graph.locator(
+      ".react-flow__node:has(.graph-card.is-selected) .graph-card__title",
+    );
+    // "Cogito" is private, under a private category.
+    await page.getByRole("button", { name: "Show everything" }).click();
+    await card(/^Philosophy and thought$/).click();
+    await page.keyboard.press("ArrowRight");
+    await expect(title).toHaveText("Cogito");
+    // Its icon in the graph: public at once, with the category above it; nothing else to do.
+    await card(/^Cogito$/)
+      .getByRole("button", { name: 'Make "Cogito" public' })
+      .click();
+    await expect(
+      page.getByText('"Cogito" made public, with 1 page above it (waiting to be saved).'),
+    ).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(
+      card(/^Cogito$/).getByRole("button", { name: 'Make "Cogito" private' }),
+    ).toBeVisible();
+    await expect(
+      card(/^Philosophy and thought$/).getByRole("button", {
+        name: 'Make "Philosophy and thought" private',
+      }),
+    ).toBeVisible();
+    await expect(title).toHaveText("Cogito");
     await commitAll(page);
     expect(repos.privateRepo.read("wiki/philosophy-and-thought/index.md")).toContain(
       "visibility: public",
@@ -466,6 +677,22 @@ test.describe("owner", () => {
         "wiki/philosophy-and-thought/cogito/what-phrase-does-descartes-put/index.md",
       ),
     ).not.toContain("visibility:");
+
+    // On the page, its badge: private again, with its whole branch.
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6C7Q6W06NJ8J9ABSTVJ73S5");
+    await page.getByRole("button", { name: 'Make "Philosophy and thought" private' }).click();
+    await expect(
+      page.getByText(
+        /^"Philosophy and thought" made private, with \d+ public pages? of its branch/,
+      ),
+    ).toBeVisible();
+    await commitAll(page);
+    expect(repos.privateRepo.read("wiki/philosophy-and-thought/index.md")).toContain(
+      "visibility: private",
+    );
+    expect(repos.privateRepo.read("wiki/philosophy-and-thought/cogito/index.md")).toContain(
+      "visibility: private",
+    );
   });
 
   test("browses the library and the knowledge drawn from a source", async ({ page }) => {
@@ -480,7 +707,7 @@ test.describe("owner", () => {
     const used = page.locator("section", { hasText: "Knowledge drawn from this source" });
     await expect(used.getByRole("link", { name: "Lilith", exact: true })).toBeVisible();
     await expect(used.getByRole("link", { name: "Lilith, Adam's first wife" })).toBeVisible();
-    await page.goto("?repo=alice/eugenia-wiki#/library?kind=book");
+    await page.goto("?repo=alice/eugenia-wiki&view=/library&kind=book");
     await expect(page.locator(".library-item")).toHaveCount(1);
     await expect(page.locator(".library-item")).toContainText("René Descartes");
     // A knowledge item without a source is reported.
@@ -494,7 +721,7 @@ test.describe("owner", () => {
   }) => {
     const repos = await demoRepos();
     await openOwner(page, repos);
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6B8TE80FWZWZ9A13320JP2Z");
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6B8TE80FWZWZ9A13320JP2Z");
     const sources = page.locator("section", { hasText: "Add a source" });
     await expect(sources.getByRole("link", { name: "Article on Lilith" })).toBeVisible();
     await expect(sources.getByRole("link", { name: "Wikipedia: Lilith" })).toBeVisible();
@@ -528,14 +755,14 @@ test.describe("owner", () => {
     );
 
     // A source page: where it is filed.
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6BK4140P9T3R69AH4Y8K1PA");
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6BK4140P9T3R69AH4Y8K1PA");
     await expect(page.locator(".breadcrumb")).toContainText("Religion and beliefs");
     await expect(page.locator(".source-filing")).toContainText(
       "Filed in Demo wiki › Religion and beliefs",
     );
 
     // Filing a source elsewhere: one commit, the library follows.
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6NACZ40H8ERX9S8220DYTMW");
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6NACZ40H8ERX9S8220DYTMW");
     await page.locator(".source-filing").getByRole("button", { name: "Change" }).click();
     await page.getByLabel("Page title").fill("History");
     await page.getByRole("option", { name: /History/ }).click();
@@ -543,7 +770,7 @@ test.describe("owner", () => {
     expect(repos.privateRepo.read("library/discourse-on-the-method/index.md")).toContain(
       "category: 01M6CEJY409R5NH5S6H1J8AM6Q",
     );
-    await page.goto("?repo=alice/eugenia-wiki#/library?category=01M6CEJY409R5NH5S6H1J8AM6Q");
+    await page.goto("?repo=alice/eugenia-wiki&view=/library&category=01M6CEJY409R5NH5S6H1J8AM6Q");
     await expect(page.locator(".library-item")).toHaveCount(1);
     await expect(page.locator(".library-item")).toContainText("In History");
   });
@@ -551,7 +778,7 @@ test.describe("owner", () => {
   test("browses the index of a source like the wiki", async ({ page }) => {
     const repos = await demoRepos();
     await openOwner(page, repos);
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6G9KPP03D31H8CGR4EZWQ50");
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6G9KPP03D31H8CGR4EZWQ50");
     const index = page.locator("#source-index");
     await expect(index).toContainText("Up to date");
     await expect(index).toContainText("a mathematical point in the lunar orbit");
@@ -590,7 +817,7 @@ test.describe("owner", () => {
     await openOwner(page, repos);
     await sidebar(page).getByRole("tab", { name: "Discussions" }).click();
     await expect(sidebar(page)).toContainText("Lilith and the Black Moon");
-    await page.goto("?repo=alice/eugenia-wiki#/discussions");
+    await page.goto("?repo=alice/eugenia-wiki&view=/discussions");
     await expect(page.locator(".discussion-item")).toHaveCount(4);
     await page.getByRole("button", { name: /Quick note/ }).click();
     await expect(page.locator(".discussion-item")).toHaveCount(1);
@@ -598,10 +825,10 @@ test.describe("owner", () => {
     await expect(page.getByRole("heading", { name: "51 Pegasi b", level: 1 })).toBeVisible();
     await expect(page.locator(".conversation")).toContainText("needs a source");
     // The knowledge extracted from the note points back to its original discussion.
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6M29CX0YR71WFM59B6FRX44");
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6M29CX0YR71WFM59B6FRX44");
     await expect(page.getByText("Extracted from the discussion")).toBeVisible();
     // A quiz can be read again, not continued.
-    await page.goto("?repo=alice/eugenia-wiki#/discussions?kind=quiz");
+    await page.goto("?repo=alice/eugenia-wiki&view=/discussions&kind=quiz");
     await page.locator(".discussion-item").click();
     await expect(page.getByRole("link", { name: /Start another quiz/ })).toBeVisible();
     await expect(page.getByLabel("Your message")).toHaveCount(0);
@@ -616,13 +843,13 @@ test.describe("Eugenia (simulated AI)", () => {
     });
     await openOwner(page, repos, { ai: true });
     // A change makes the description of "Astronomy" stale.
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6GAPFZ0FMHD7Q6JQAKK3PHP/edit");
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6GAPFZ0FMHD7Q6JQAKK3PHP/edit");
     await page.locator(".cm-content").first().click();
     await page.keyboard.press("End");
     await page.keyboard.type(" It is the opposite of the perigee.");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.locator(".knowledge")).toContainText("the opposite of the perigee");
-    await page.goto("?repo=alice/eugenia-wiki#/summaries?root=01M6BSZRC0GMZD0N3KYADANR5K");
+    await page.goto("?repo=alice/eugenia-wiki&view=/summaries&root=01M6BSZRC0GMZD0N3KYADANR5K");
     await page.getByRole("button", { name: /Regenerate the branch/ }).click();
     await page.getByRole("button", { name: "Understood, send" }).click();
     await expect(page.getByLabel("New description")).toHaveValue("New description of astronomy.");
@@ -645,7 +872,7 @@ test.describe("Eugenia (simulated AI)", () => {
       category: "Alexandrian scholars",
     });
     await openOwner(page, repos, { ai: true });
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6B8TE80FWZWZ9A13320JP2Z/extract");
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6B8TE80FWZWZ9A13320JP2Z/extract");
     await page.getByRole("tab", { name: "Paste a text" }).click();
     await page.getByLabel("Source title").fill("Notes on Hypatia");
     await page
@@ -713,7 +940,7 @@ test.describe("Eugenia (simulated AI)", () => {
       reply: `Astrologers compute a mean and a true Black Moon [Mean and true](eugenia:${section}).`,
     });
     await openOwner(page, repos, { ai: true });
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6BSZRC0GMZD0N3KYADANR5K/ask");
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6BSZRC0GMZD0N3KYADANR5K/ask");
     await page.getByLabel("Your question").fill("How is the Black Moon computed?");
     await page.getByRole("button", { name: "Ask Eugenia" }).click();
     await page.getByRole("button", { name: "Understood, send" }).click();
@@ -723,7 +950,10 @@ test.describe("Eugenia (simulated AI)", () => {
     await expect(page.locator(".oe-card")).toContainText("a mean and a true Black Moon");
     const based = page.locator("section", { hasText: "Based on" });
     const link = based.getByRole("link", { name: "Mean and true Black Moon" });
-    await expect(link).toHaveAttribute("href", `#/n/${source}?s=mean-and-true-black-moon`);
+    await expect(link).toHaveAttribute(
+      "href",
+      `?repo=alice/eugenia-wiki&view=/n/${source}&s=mean-and-true-black-moon`,
+    );
     // The answer is based on what was read, and only on it.
     const answer = calls.at(-1)!;
     expect(answer.system).toContain("using only what you have read");
@@ -741,14 +971,14 @@ test.describe("Eugenia (simulated AI)", () => {
     const repos = await demoRepos();
     const mistral = await installFakeMistral(page, { chatDelayMs: 1500 });
     await openOwner(page, repos);
-    await page.goto("?repo=alice/eugenia-wiki#/settings");
+    await page.goto("?repo=alice/eugenia-wiki&view=/settings");
     await page.getByLabel("Mistral API key").fill("mistral-test");
     // The models of the indexing: Mistral Small without reasoning by default.
     await expect(page.getByLabel(/Mistral Small — without reasoning/)).toBeChecked();
     await page.getByRole("button", { name: "Save the settings" }).click();
     await expect(page.getByText("Settings saved.")).toBeVisible();
 
-    await page.goto("?repo=alice/eugenia-wiki#/tasks");
+    await page.goto("?repo=alice/eugenia-wiki&view=/tasks");
     await expect(page.getByRole("heading", { name: "Eugenia's tasks", level: 1 })).toBeVisible();
     // The demo sources are already indexed.
     await expect(page.locator(".index-status--current")).toHaveCount(4);
@@ -759,8 +989,11 @@ test.describe("Eugenia (simulated AI)", () => {
       .getByRole("button", { name: "Index again" })
       .click();
     await expect(page.locator(".task-list")).toContainText("Index of Wikipedia: Lilith");
-    // The user keeps browsing: the progress shows in the app bar.
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6B8TE80FWZWZ9A13320JP2Z");
+    // The user keeps browsing (a link, the app is not reloaded): the progress shows in the app bar.
+    await sidebar(page).getByRole("link", { name: "Religion and beliefs" }).click();
+    await expect(page).toHaveURL(
+      /\?repo=alice\/eugenia-wiki&view=\/n\/01M6B8TE80FWZWZ9A13320JP2Z$/,
+    );
     await expect(page.locator(".app-bar").getByText("Indexing 0/1")).toBeVisible();
     await expect(page.getByText('"Wikipedia: Lilith" is indexed.')).toBeVisible();
     await expect(page.locator(".app-bar").getByText(/Indexing/)).toHaveCount(0);
@@ -783,7 +1016,7 @@ test.describe("Eugenia (simulated AI)", () => {
     const repos = await demoRepos();
     await installFakeClaude(page);
     await openOwner(page, repos, { ai: true });
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6G9KPP03D31H8CGR4EZWQ50");
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6G9KPP03D31H8CGR4EZWQ50");
     await page.getByRole("link", { name: "Review first" }).click();
     // Only the categories of the branch of the source ("Astronomy", public) are sent: no
     // private content, no confirmation.
@@ -812,7 +1045,7 @@ test.describe("Eugenia (simulated AI)", () => {
     await installFakeClaude(page);
     await openOwner(page, repos, { ai: true });
     await page.goto(
-      "?repo=alice/eugenia-wiki#/n/01M6G9KPP03D31H8CGR4EZWQ50?s=mean-and-true-black-moon",
+      "?repo=alice/eugenia-wiki&view=/n/01M6G9KPP03D31H8CGR4EZWQ50&s=mean-and-true-black-moon",
     );
     await page
       .getByRole("button", { name: 'Add "Difference between mean and true Black Moon" to my wiki' })
@@ -862,7 +1095,7 @@ test.describe("Eugenia (simulated AI)", () => {
     await saveSettings(page, { token: TOKEN, anthropicKey: "sk-ant-test", autoSummarize: true });
     await page.goto("?repo=alice/eugenia-wiki");
     // A change makes the description of "Astronomy", then of its ancestors, stale.
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6GAPFZ0FMHD7Q6JQAKK3PHP/edit");
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6GAPFZ0FMHD7Q6JQAKK3PHP/edit");
     await page.locator(".cm-content").first().click();
     await page.keyboard.press("End");
     await page.keyboard.type(" It is the opposite of the perigee.");
@@ -872,7 +1105,7 @@ test.describe("Eugenia (simulated AI)", () => {
     await page.getByRole("button", { name: "Save to the repository" }).click();
     // Once everything is saved, Eugenia re-evaluates the descriptions on her own.
     await page.getByRole("button", { name: "Understood, send" }).click();
-    await page.goto("?repo=alice/eugenia-wiki#/tasks");
+    await browse(page, "?repo=alice/eugenia-wiki&view=/tasks");
     await expect(page.getByText("Every description of your sub-wikis is up to date.")).toBeVisible({
       timeout: 20_000,
     });
@@ -892,7 +1125,7 @@ test.describe("Eugenia (simulated AI)", () => {
     const repos = await demoRepos();
     await installFakeClaude(page);
     await openOwner(page, repos, { ai: true });
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6B8TE80FWZWZ9A13320JP2Z");
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6B8TE80FWZWZ9A13320JP2Z");
     // The whole branch is public: no confirmation for sending private content.
     await page.getByRole("button", { name: "Suggest subcategories" }).click();
     await expect(page.getByText("Groups the mythological figures.")).toBeVisible();
@@ -910,7 +1143,7 @@ test.describe("Eugenia (simulated AI)", () => {
     const repos = await demoRepos();
     await installFakeClaude(page, { score: 0.6 });
     await openOwner(page, repos, { ai: true });
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6B8TE80FWZWZ9A13320JP2Z/quiz");
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6B8TE80FWZWZ9A13320JP2Z/quiz");
     await page.getByRole("button", { name: "Start" }).click();
     await page.getByLabel("Your answer").fill("Lilith");
     await page.getByRole("button", { name: "Answer", exact: true }).click();
@@ -924,7 +1157,7 @@ test.describe("Eugenia (simulated AI)", () => {
     );
     await expect(reference.getByRole("link", { name: "Edit the card" })).toHaveAttribute(
       "href",
-      /^#\/n\/[^/]+\/edit$/,
+      /^\?repo=alice\/eugenia-wiki&view=\/n\/[^/&]+\/edit$/,
     );
   });
 
@@ -934,12 +1167,12 @@ test.describe("Eugenia (simulated AI)", () => {
     const repos = await demoRepos();
     const mistral = await installFakeMistral(page);
     await openOwner(page, repos);
-    await page.goto("?repo=alice/eugenia-wiki#/settings");
+    await page.goto("?repo=alice/eugenia-wiki&view=/settings");
     await page.getByLabel("Mistral API key").fill("mistral-test");
     await page.getByRole("button", { name: "Save the settings" }).click();
     await expect(page.getByText("Settings saved.")).toBeVisible();
 
-    await page.goto("?repo=alice/eugenia-wiki#/search");
+    await page.goto("?repo=alice/eugenia-wiki&view=/search");
     await page.getByLabel("By meaning").check();
     // Categories, knowledge and sources (flashcards repeat their knowledge item), discussions
     // (except quizzes) and the sections of the source indexes: 16 + 3 + 4.
@@ -976,13 +1209,13 @@ test.describe("Eugenia (simulated AI)", () => {
 
     // Each indexed element gives access to its vector.
     await page.goto(
-      "?repo=alice/eugenia-wiki#/n/01M6G9KPP03D31H8CGR4EZWQ50?s=mean-and-true-black-moon",
+      "?repo=alice/eugenia-wiki&view=/n/01M6G9KPP03D31H8CGR4EZWQ50&s=mean-and-true-black-moon",
     );
     await page.locator(".embedding-panel > summary").click();
     await expect(page.locator(".embedding-panel")).toContainText("64 values · mistral-embed");
     await expect(page.locator(".embedding-panel")).toContainText("up to date");
     await expect(page.locator(".embedding-values > li")).toHaveCount(64);
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6G9KPP03D31H8CGR4EZWQ50");
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6G9KPP03D31H8CGR4EZWQ50");
     await page.locator(".embedding-panel > summary").click();
     await expect(page.locator(".embedding-values > li")).toHaveCount(64);
   });
@@ -1029,7 +1262,7 @@ test.describe("Eugenia (simulated AI)", () => {
       reply: `Your wiki says [Lilith](eugenia:${lilith}) is a demon of Jewish tradition.`,
     });
     await openOwner(page, repos, { ai: true });
-    await page.goto(`?repo=alice/eugenia-wiki#/n/${lilith}/discuss`);
+    await page.goto(`?repo=alice/eugenia-wiki&view=/n/${lilith}/discuss`);
     await page.getByLabel("Your message").fill("Who is Lilith?");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await page.getByRole("button", { name: "Understood, send" }).click();
@@ -1051,7 +1284,7 @@ test.describe("Eugenia (simulated AI)", () => {
     const repos = await demoRepos();
     await installFakeClaude(page);
     await openOwner(page, repos, { ai: true });
-    await page.goto("?repo=alice/eugenia-wiki#/n/01M6GA4610GKWKVM8WDX8DG6R2");
+    await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6GA4610GKWKVM8WDX8DG6R2");
     // Public knowledge item: no confirmation for sending private content.
     await page.getByRole("button", { name: "Propose flashcards" }).click();
     await expect(page.getByLabel("Question").first()).toHaveValue(

@@ -1,18 +1,25 @@
-/** Moving, deleting and changing the visibility of a page, with the confirmations of §6.2 and §9.3. */
+/**
+ * Moving and deleting a page, with the confirmations of §9.3; changing its visibility in one click
+ * (§6.2).
+ */
 import { useState } from "react";
+import { Globe, Lock } from "lucide-react";
 import {
   applyVisibility,
   deleteNode,
   descendants,
   makePrivateAssignments,
-  makePublicAssignments,
+  makePublicAloneAssignments,
   moveNode,
   planMakePublic,
   type WikiNode,
 } from "@openeugenia/core";
+import { plural } from "../lib/format.ts";
+import { useCanEdit } from "../lib/hooks.ts";
 import { navigate } from "../lib/router.ts";
 import { confirmDialog, errorMessage, toast } from "../store/ui.ts";
 import { useWiki } from "../store/wiki.ts";
+import { VisibilityBadge } from "./common.tsx";
 import { Modal } from "./Modal.tsx";
 
 /** Moves a page under a new parent, after confirmation. */
@@ -118,195 +125,72 @@ export function DeleteDialog({
   );
 }
 
-/** Visibility change following rules 3 to 5 of §6.2. */
-export function VisibilityDialog({
-  node,
-  open,
-  onClose,
-}: {
-  node: WikiNode;
-  open: boolean;
-  onClose(): void;
-}) {
-  const workspace = useWiki((s) => s.workspace);
-  const stage = useWiki((s) => s.stage);
-  const [included, setIncluded] = useState<Set<string>>(new Set());
-  const [confirmAncestors, setConfirmAncestors] = useState(false);
-  if (!workspace?.derived) return null;
+/**
+ * Makes a page public or private in one click (§6.2): public with its private ancestors (a public
+ * page has no private ancestor) and, for a knowledge item, its flashcards — every other page as it
+ * was; private with its whole branch. The change waits to be saved, like any other.
+ */
+export async function toggleVisibility(nodeId: string): Promise<void> {
+  const { workspace, stage } = useWiki.getState();
+  if (!workspace?.derived) return;
   const tree = workspace.tree;
+  const node = tree.nodes.get(nodeId);
+  if (!node) return;
   const makingPublic = !node.isPublic;
-  const plan = planMakePublic(tree, node.id);
-  // Flashcards follow their knowledge item: they are not checked one by one.
-  const listed = plan.descendants.filter((d) => d.type !== "flashcard");
-  const publicDescendants = descendants(tree, node.id).filter((d) => d.isPublic);
+  const assignments = makingPublic
+    ? makePublicAloneAssignments(tree, nodeId)
+    : makePrivateAssignments(tree, nodeId);
+  if (assignments.size === 0) {
+    toast("No visibility change.");
+    return;
+  }
+  const above = planMakePublic(tree, nodeId).privateAncestors.length;
+  const below = descendants(tree, nodeId).filter((d) => d.isPublic).length;
+  try {
+    const changes = await applyVisibility(workspace, assignments);
+    await stage(
+      changes,
+      makingPublic ? `Make "${node.title}" public` : `Make "${node.title}" private`,
+    );
+    toast(
+      makingPublic
+        ? `"${node.title}" made public${above > 0 ? `, with ${plural(above, "page")} above it` : ""} (waiting to be saved).`
+        : `"${node.title}" made private${below > 0 ? `, with ${plural(below, "public page")} of its branch` : ""} (waiting to be saved).`,
+      "success",
+    );
+  } catch (error) {
+    toast(errorMessage(error), "error");
+  }
+}
 
-  const toggle = (id: string, checked: boolean): void => {
-    setIncluded((prev) => {
-      const next = new Set(prev);
-      const target = tree.nodes.get(id)!;
-      if (checked) {
-        next.add(id);
-        // An included descendant implies its ancestors in the branch.
-        let parentId = target.parentId;
-        while (parentId && parentId !== node.id) {
-          next.add(parentId);
-          parentId = tree.nodes.get(parentId)?.parentId ?? null;
-        }
-      } else {
-        next.delete(id);
-        for (const d of descendants(tree, id)) next.delete(d.id);
-      }
-      return next;
-    });
-  };
-
-  const apply = async (): Promise<void> => {
-    try {
-      const withCards = new Set(included);
-      for (const d of plan.descendants) {
-        if (d.type === "flashcard" && (d.parentId === node.id || withCards.has(d.parentId ?? "")))
-          withCards.add(d.id);
-      }
-      const assignments = makingPublic
-        ? makePublicAssignments(tree, node.id, withCards, confirmAncestors)
-        : makePrivateAssignments(tree, node.id);
-      if (assignments.size === 0) {
-        toast("No visibility change.");
-        onClose();
-        return;
-      }
-      const changes = await applyVisibility(workspace, assignments);
-      await stage(
-        changes,
-        makingPublic ? `Make "${node.title}" public` : `Make "${node.title}" private`,
-      );
-      toast(
-        makingPublic
-          ? "Page made public (waiting to be saved)."
-          : "Page made private (waiting to be saved).",
-        "success",
-      );
-      onClose();
-    } catch (error) {
-      toast(errorMessage(error), "error");
-    }
-  };
-
+/**
+ * The visibility of a page; for whoever can edit it, a button: one click makes the page public or
+ * private (see `toggleVisibility`).
+ */
+export function VisibilityToggle({ node, compact = false }: { node: WikiNode; compact?: boolean }) {
+  const editable = useCanEdit();
+  const [busy, setBusy] = useState(false);
+  const visibility = node.isPublic ? "public" : "private";
+  if (!editable || node.virtual)
+    return <VisibilityBadge visibility={visibility} compact={compact} />;
+  const Icon = node.isPublic ? Globe : Lock;
+  const label = node.isPublic ? `Make "${node.title}" private` : `Make "${node.title}" public`;
   return (
-    <Modal
-      title={makingPublic ? "Make the page public" : "Make the page private"}
-      open={open}
-      onClose={onClose}
-      wide
+    <button
+      type="button"
+      className={`visibility visibility-toggle${compact ? "" : ` oe-badge${node.isPublic ? " oe-badge--success" : ""}`}`}
+      aria-label={label}
+      title={`${node.isPublic ? "Public: visible to everyone" : "Private: visible to you only"} — click to make it ${node.isPublic ? "private" : "public"}`}
+      disabled={busy}
+      onClick={(event) => {
+        // Not a click on the card that holds it.
+        event.stopPropagation();
+        setBusy(true);
+        void toggleVisibility(node.id).finally(() => setBusy(false));
+      }}
     >
-      {makingPublic ? (
-        <>
-          <p>
-            A public page is published to your public repository and visible to everyone. The
-            personal files of sources are never published.
-          </p>
-          {plan.privateAncestors.length > 0 && (
-            <div className="oe-alert oe-alert--warning">
-              <strong className="oe-alert__title">
-                A public page cannot have a private ancestor
-              </strong>
-              <p>To publish "{node.title}", these pages must become public too:</p>
-              <ul>
-                {plan.privateAncestors.map((a) => (
-                  <li key={a.id}>{a.title}</li>
-                ))}
-              </ul>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={confirmAncestors}
-                  onChange={(e) => setConfirmAncestors(e.target.checked)}
-                />
-                <span>I also make these {plan.privateAncestors.length} page(s) public.</span>
-              </label>
-            </div>
-          )}
-          {plan.descendants.some((d) => d.type === "flashcard") && (
-            <p className="muted small">Flashcards follow the visibility of their knowledge item.</p>
-          )}
-          {listed.length > 0 && (
-            <fieldset className="oe-field" style={{ border: 0, padding: 0 }}>
-              <legend className="oe-label">
-                Pages of the branch to include (the others stay private)
-              </legend>
-              <div className="actions actions--start">
-                <button
-                  type="button"
-                  className="oe-button oe-button--ghost oe-button--sm"
-                  onClick={() => setIncluded(new Set(listed.map((d) => d.id)))}
-                >
-                  Include all
-                </button>
-                <button
-                  type="button"
-                  className="oe-button oe-button--ghost oe-button--sm"
-                  onClick={() => setIncluded(new Set())}
-                >
-                  None
-                </button>
-              </div>
-              <div
-                style={{ maxHeight: "16rem", overflow: "auto", display: "grid", gap: "0.35rem" }}
-              >
-                {listed.map((d) => (
-                  <label
-                    key={d.id}
-                    className="check"
-                    style={{ paddingLeft: `${(d.depth - node.depth - 1) * 1.25}rem` }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={included.has(d.id)}
-                      onChange={(e) => toggle(d.id, e.target.checked)}
-                    />
-                    <span>{d.title}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          )}
-        </>
-      ) : (
-        <>
-          {node.type === "source" ? (
-            <p>
-              The content of "{node.title}" will no longer be published. Its bibliographic record
-              (title, kind, authors, date, URL) stays public, so that public knowledge can still
-              cite it.
-            </p>
-          ) : (
-            <p>"{node.title}" will no longer be published. Its whole branch becomes private.</p>
-          )}
-          {publicDescendants.length > 0 && (
-            <div className="oe-alert oe-alert--warning">
-              <p>These {publicDescendants.length} public page(s) will become private:</p>
-              <ul>
-                {publicDescendants.slice(0, 30).map((d) => (
-                  <li key={d.id}>{d.title}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </>
-      )}
-      <div className="actions">
-        <button type="button" className="oe-button oe-button--ghost" onClick={onClose}>
-          Cancel
-        </button>
-        <button
-          type="button"
-          className="oe-button"
-          disabled={makingPublic && plan.privateAncestors.length > 0 && !confirmAncestors}
-          onClick={() => void apply()}
-        >
-          {makingPublic ? "Make public" : "Make private"}
-        </button>
-      </div>
-    </Modal>
+      <Icon aria-hidden="true" />
+      {!compact && <span>{node.isPublic ? "Public" : "Private"}</span>}
+    </button>
   );
 }

@@ -265,6 +265,31 @@ svg.lucide {
   align-items: center;
   gap: 0.25em;
 }
+/* The visibility of a page, for whoever can edit it: one click makes it public or private. */
+button.visibility-toggle {
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+button.visibility-toggle:not(.oe-badge) {
+  padding: 1px 3px;
+  border: var(--oe-border-width) solid transparent;
+  border-radius: var(--oe-radius-full);
+  color: inherit;
+  font-size: inherit;
+}
+button.visibility-toggle:hover:not(:disabled) {
+  border-color: var(--oe-color-primary);
+  background-color: var(--oe-color-primary-subtle);
+}
+button.visibility-toggle:focus-visible {
+  outline: 2px solid var(--oe-color-focus);
+  outline-offset: 1px;
+}
+button.visibility-toggle:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
 
 .badges {
   display: inline-flex;
@@ -838,6 +863,36 @@ dialog.modal {
 dialog.modal--wide {
   width: min(64rem, calc(100vw - 2rem));
 }
+/* A page shown in a window over the graph: almost the whole screen, its content scrolling. */
+dialog.modal--sheet {
+  width: min(76rem, calc(100vw - 2rem));
+  height: calc(100vh - 2rem);
+  max-height: none;
+  overflow: hidden;
+}
+dialog.modal--sheet .modal__body {
+  height: 100%;
+  padding: 0;
+  gap: 0;
+}
+dialog.modal--sheet .modal__head {
+  align-items: center;
+  padding: var(--oe-space-3) var(--oe-space-5);
+  border-bottom: var(--oe-border-width) solid var(--oe-color-border);
+}
+dialog.modal--sheet .modal__head h2 {
+  font-size: var(--oe-font-size-lg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  scroll-padding-top: var(--oe-space-4);
+  background-color: var(--oe-color-bg);
+}
 dialog.modal::backdrop {
   background: rgba(17, 22, 29, 0.55);
 }
@@ -1182,13 +1237,6 @@ dialog.modal::backdrop {
   width: 1rem;
   height: 1rem;
 }
-.graph-layouts {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border: var(--oe-border-width) solid var(--oe-color-border);
-  border-radius: var(--oe-radius-md);
-}
 .graph-canvas {
   position: relative;
   flex: 1 1 auto;
@@ -1286,30 +1334,11 @@ dialog.modal::backdrop {
   stroke: var(--oe-color-primary);
   stroke-width: 2.5;
 }
-/* Concentric layout: the circle of each level, under the links and the cards. */
-.graph-canvas .react-flow__viewport-portal {
-  z-index: -1;
-}
-.graph-rings {
-  position: absolute;
-  overflow: visible;
-  pointer-events: none;
-}
-.graph-rings circle {
-  fill: none;
-  stroke: var(--oe-color-border-strong);
-  stroke-opacity: 0.55;
-  stroke-width: 1.25;
-  stroke-dasharray: 10 12;
-  /* As thin at every zoom. */
-  vector-effect: non-scaling-stroke;
-}
 .graph-controls {
   display: flex;
   gap: var(--oe-space-1);
 }
-.graph-controls .oe-button[aria-pressed="true"],
-.graph-layouts .oe-button[aria-pressed="true"] {
+.graph-controls .oe-button[aria-pressed="true"] {
   border-color: var(--oe-color-primary);
   background-color: var(--oe-color-primary-subtle);
 }
@@ -1479,22 +1508,6 @@ dialog.modal::backdrop {
   flex-direction: column;
   gap: var(--oe-space-1);
 }
-.graph-card__proposed ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  max-height: 10rem;
-  overflow: auto;
-}
-.graph-card__proposed li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--oe-space-2);
-  padding: 2px 0;
-  border-bottom: var(--oe-border-width) solid var(--oe-color-divider);
-}
-.graph-card__row,
 .graph-actions__row {
   display: flex;
   flex-wrap: wrap;
@@ -1503,8 +1516,7 @@ dialog.modal::backdrop {
 .graph-actions__row .oe-button {
   padding-inline: var(--oe-space-2);
 }
-/* Actions, in the window of a card and in the menu: labelled groups. */
-.graph-card__actions,
+/* The menu of the graph: labelled groups. */
 .wiki-menu {
   display: flex;
   flex-direction: column;
@@ -1515,10 +1527,7 @@ dialog.modal::backdrop {
   flex-direction: column;
   gap: var(--oe-space-1);
 }
-.graph-details__links .link-list {
-  margin: var(--oe-space-1) 0 0;
-}
-/* The active card: its content to read, and its window. */
+/* The active card: its content to read, and its page. */
 .graph-card__open {
   align-self: flex-start;
 }
@@ -1552,30 +1561,54 @@ dialog.modal::backdrop {
   height: 0.95em;
 }
 
-/* The window of a card (space bar): its content in full and its actions. */
-.graph-details {
+/* The answers given to a flashcard in the quizzes, in the flashcard (its card, its page). */
+.quiz-answers {
   display: flex;
   flex-direction: column;
-  gap: var(--oe-space-3);
+  gap: var(--oe-space-1);
+  margin-top: var(--oe-space-3);
 }
-.graph-details .graph-card__summary {
+.quiz-answers__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oe-space-2);
   margin: 0;
-  -webkit-line-clamp: unset;
+  padding: 0;
+  list-style: none;
+}
+.quiz-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: var(--oe-space-2);
+  border-left: 2px solid var(--oe-color-divider);
+}
+.quiz-answer__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--oe-space-2);
+  color: var(--oe-color-text-muted);
+  font-size: var(--oe-font-size-xs);
+}
+.quiz-answer__text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.quiz-answer__feedback .prose {
+  color: var(--oe-color-text-muted);
   font-size: var(--oe-font-size-sm);
 }
-.graph-details .graph-card__description,
-.graph-details .graph-card__text {
-  max-height: none;
-  overflow: visible;
+.graph-card .quiz-answers {
+  margin-top: 0;
+  font-size: var(--oe-font-size-sm);
 }
-.graph-details .graph-card__description .prose,
-.graph-details .graph-card__text .prose,
-.graph-details .graph-card__text p {
-  font-size: var(--oe-font-size-md);
-}
-.graph-details .graph-card__actions {
-  padding-top: var(--oe-space-3);
-  border-top: var(--oe-border-width) solid var(--oe-color-divider);
+.graph-card .quiz-answer__text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }
 
 @media (max-width: 900px) {

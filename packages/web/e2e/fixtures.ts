@@ -33,7 +33,7 @@ export async function saveSettings(
   page: Page,
   options: { token?: string; anthropicKey?: string; autoSummarize?: boolean },
 ): Promise<void> {
-  await page.goto("#/settings");
+  await page.goto("?view=/settings");
   await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
   // Descriptions re-evaluated in the background: off unless a test is about them.
   await page
@@ -56,4 +56,15 @@ export async function saveSettings(
 
 export function sidebar(page: Page) {
   return page.locator("aside.sidebar");
+}
+
+/**
+ * Goes to an address of the app as one of its links does, without reloading it (what runs in the
+ * background goes on); `page.goto` reloads the app.
+ */
+export async function browse(page: Page, url: string): Promise<void> {
+  await page.evaluate((target) => {
+    history.pushState(null, "", target);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, url);
 }

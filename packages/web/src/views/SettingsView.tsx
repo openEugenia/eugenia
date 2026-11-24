@@ -14,6 +14,7 @@ import {
 import { forgetRepo, listRecents, localSize, type RecentWiki } from "../lib/db.ts";
 import { formatBytes } from "../lib/format.ts";
 import { GitHubClient } from "../lib/github.ts";
+import { href } from "../lib/router.ts";
 import { CUSTOM_INDEX_PRESET, indexingConfig, type Settings, type Theme } from "../lib/settings.ts";
 import { useSettings } from "../store/settings.ts";
 import { confirmDialog, errorMessage, toast } from "../store/ui.ts";
@@ -646,7 +647,7 @@ export function SettingsView() {
         <p className="muted small">
           Eugenia works in the background while you browse: she indexes your sources and keeps the
           descriptions of your sub-wikis up to date, saving each result as soon as it is done.
-          Follow them, or start them yourself, in her <a href="#/tasks">tasks</a>.
+          Follow them, or start them yourself, in her <a href={href({ name: "tasks" })}>tasks</a>.
         </p>
         <label className="check">
           <input

@@ -85,6 +85,33 @@ export function makePublicAssignments(
   return assignmentsFor(tree, desired);
 }
 
+/**
+ * Makes a node public in one step (the user's action is the confirmation): its private ancestors
+ * become public too (rule 3), and so do the flashcards of a knowledge item (rule 4); every other
+ * page keeps its visibility — those that would inherit it from an ancestor made public are made
+ * explicitly private.
+ */
+export function makePublicAloneAssignments(
+  tree: WikiTree,
+  nodeId: string,
+): Map<string, Visibility | undefined> {
+  const plan = planMakePublic(tree, nodeId);
+  const desired = new Map<string, Visibility>();
+  for (const ancestor of plan.privateAncestors) desired.set(ancestor.id, "public");
+  desired.set(nodeId, "public");
+  if (plan.node.type === "knowledge") {
+    for (const id of plan.node.childIds) {
+      if (tree.nodes.get(id)?.type === "flashcard") desired.set(id, "public");
+    }
+  }
+  for (const top of [...plan.privateAncestors, plan.node]) {
+    for (const d of descendants(tree, top.id)) {
+      if (!desired.has(d.id)) desired.set(d.id, d.isPublic ? "public" : "private");
+    }
+  }
+  return assignmentsFor(tree, desired);
+}
+
 /** Makes a node and all its descendants private (rule 5). */
 export function makePrivateAssignments(
   tree: WikiTree,

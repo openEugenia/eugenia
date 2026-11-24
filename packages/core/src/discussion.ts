@@ -180,15 +180,27 @@ export interface QuizEvent {
   source?: string;
   /** Self-assessment (offline mode). */
   self?: boolean;
+  /** The answer the user gave, as typed (none for a self-assessment without one). */
+  answer?: string;
+  /** Eugenia's feedback on it. */
+  feedback?: string;
 }
 
-/** Evaluations of a quiz (other discussion kinds carry none). */
+/** Evaluations of a quiz (other discussion kinds carry none), each with the answer it judged. */
 export function quizEvents(doc: DiscussionDocument, source?: string): QuizEvent[] {
   const events: QuizEvent[] = [];
   if (doc.fields.kind !== "quiz") return events;
+  // The answer given since the last question.
+  let answer: string | undefined;
   for (const message of doc.messages) {
     const meta = message.meta;
-    if (message.role !== "eugenia" || !meta || meta.role !== "feedback") continue;
+    if (message.role === "user") {
+      answer = message.content;
+      continue;
+    }
+    if (message.role !== "eugenia" || !meta) continue;
+    if (meta.role === "question") answer = undefined;
+    if (meta.role !== "feedback") continue;
     const card = typeof meta.card === "string" ? meta.card : undefined;
     const score = typeof meta.score === "number" ? meta.score : Number(meta.score);
     if (!card || !Number.isFinite(score)) continue;
@@ -199,7 +211,10 @@ export function quizEvents(doc: DiscussionDocument, source?: string): QuizEvent[
     };
     if (source) event.source = source;
     if (meta.self === true) event.self = true;
+    if (answer?.trim()) event.answer = answer.trim();
+    if (message.content.trim()) event.feedback = message.content.trim();
     events.push(event);
+    answer = undefined;
   }
   return events;
 }

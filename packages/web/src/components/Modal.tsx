@@ -8,10 +8,25 @@ interface ModalProps {
   onClose(): void;
   children: ReactNode;
   wide?: boolean;
+  /** Almost the whole screen, its content scrolling: a page shown in a window. */
+  sheet?: boolean;
+  /** False: Escape does not close it (work in progress); only its close button does. */
+  dismissible?: boolean;
+  /** Name of the close button. */
+  closeLabel?: string;
 }
 
 /** Modal dialog (native `<dialog>` element). */
-export function Modal({ title, open, onClose, children, wide = false }: ModalProps) {
+export function Modal({
+  title,
+  open,
+  onClose,
+  children,
+  wide = false,
+  sheet = false,
+  dismissible = true,
+  closeLabel = "Close",
+}: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -22,10 +37,10 @@ export function Modal({ title, open, onClose, children, wide = false }: ModalPro
   return (
     <dialog
       ref={ref}
-      className={`modal${wide ? " modal--wide" : ""}`}
+      className={`modal${wide ? " modal--wide" : ""}${sheet ? " modal--sheet" : ""}`}
       onCancel={(e) => {
         e.preventDefault();
-        onClose();
+        if (dismissible) onClose();
       }}
       aria-label={title}
     >
@@ -37,7 +52,8 @@ export function Modal({ title, open, onClose, children, wide = false }: ModalPro
               type="button"
               className="oe-button oe-button--ghost oe-button--sm icon-only"
               onClick={onClose}
-              aria-label="Close"
+              aria-label={closeLabel}
+              title={closeLabel}
             >
               <X />
             </button>

@@ -42,7 +42,14 @@ describe("discussions and quizzes", () => {
     expect(doc.messages[0]!.meta).toEqual({ card: "01JD3R", role: "question" });
     expect(doc.messages[1]!.content).toBe("I think it is Lilita the Pita");
     expect(quizEvents(doc, "x.md")).toEqual([
-      { card: "01JD3R", score: 0.3, at: "2026-11-17T10:30:24Z", source: "x.md" },
+      {
+        card: "01JD3R",
+        score: 0.3,
+        at: "2026-11-17T10:30:24Z",
+        source: "x.md",
+        answer: "I think it is Lilita the Pita",
+        feedback: "The answer is incorrect: Lilith was expected.",
+      },
     ]);
   });
 
@@ -86,6 +93,31 @@ describe("discussions and quizzes", () => {
     });
     expect(discussionNodes(note)).toEqual(["K"]);
     expect(discussionMeta("---\nid: D\n---\n").kind).toBe("discussion");
+  });
+
+  it("keeps the answer judged by each evaluation, none for a self-assessment without one", () => {
+    const doc = parseDiscussion(QUIZ);
+    doc.messages.push(
+      {
+        role: "eugenia",
+        timestamp: "2026-11-17T10:31:00Z",
+        content: "Who is Adam's first wife?",
+        meta: { card: "01JD3S", role: "question" },
+      },
+      {
+        role: "eugenia",
+        timestamp: "2026-11-17T10:31:30Z",
+        content: "Self-assessment: known.",
+        meta: { card: "01JD3S", role: "feedback", score: 1, self: true },
+      },
+    );
+    const events = quizEvents(doc);
+    expect(events.map((e) => e.answer)).toEqual(["I think it is Lilita the Pita", undefined]);
+    expect(events[1]).toMatchObject({
+      card: "01JD3S",
+      self: true,
+      feedback: "Self-assessment: known.",
+    });
   });
 
   it("only counts evaluations in quizzes", () => {

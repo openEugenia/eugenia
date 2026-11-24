@@ -45,7 +45,7 @@ test.describe("public reading (anonymous)", () => {
   test("shows only the bibliographic record of a private source", async ({ page }) => {
     const { publicRepo } = await demoRepos();
     await installFakeGitHub(page, { token: "unused", repos: [publicRepo], raw: [publicRepo] });
-    await page.goto("?repo=alice/eugenia-wiki-public#/library");
+    await page.goto("?repo=alice/eugenia-wiki-public&view=/library");
     await page.locator(".library-item", { hasText: "Article on Lilith" }).click();
     await expect(page.getByRole("heading", { name: "Article on Lilith", level: 1 })).toBeVisible();
     await expect(page.locator(".node-head")).toContainText("Record only");
@@ -68,7 +68,7 @@ test.describe("public reading (anonymous)", () => {
     await sidebar(page).getByRole("tab", { name: "Library" }).click();
     await expect(sidebar(page)).toContainText("Discourse on the Method");
     await expect(sidebar(page)).toContainText("Article on Lilith");
-    await page.goto("?repo=alice/eugenia-wiki-public#/library");
+    await page.goto("?repo=alice/eugenia-wiki-public&view=/library");
     await expect(page.getByRole("heading", { name: "Library", level: 1 })).toBeVisible();
     await expect(page.locator(".library-item")).toHaveCount(4);
     await page.locator(".library-item", { hasText: "Wikipedia: Lilith" }).click();
@@ -78,7 +78,7 @@ test.describe("public reading (anonymous)", () => {
       page.locator("main").getByRole("link", { name: "Lilith", exact: true }),
     ).toBeVisible();
     // The index of a public source is published with it; the source is filed in its category.
-    await page.goto("?repo=alice/eugenia-wiki-public#/n/01M6G9KPP03D31H8CGR4EZWQ50");
+    await page.goto("?repo=alice/eugenia-wiki-public&view=/n/01M6G9KPP03D31H8CGR4EZWQ50");
     await expect(page.locator(".source-filing")).toContainText(
       "Filed in Demo wiki › Science › Astronomy",
     );
@@ -94,7 +94,7 @@ test.describe("public reading (anonymous)", () => {
   test("full-text search", async ({ page }) => {
     const { publicRepo } = await demoRepos();
     await installFakeGitHub(page, { token: "unused", repos: [publicRepo], raw: [publicRepo] });
-    await page.goto("?repo=alice/eugenia-wiki-public#/search?q=apogee");
+    await page.goto("?repo=alice/eugenia-wiki-public&view=/search&q=apogee");
     await expect(page.getByRole("heading", { name: "Search", level: 1 })).toBeVisible();
     await expect(page.locator("main a strong").filter({ hasText: /^Apogee$/ })).toBeVisible();
     await expect(page.locator("main a strong").filter({ hasText: /^Black Moon$/ })).toBeVisible();

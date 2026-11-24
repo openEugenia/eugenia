@@ -16,8 +16,9 @@ import {
   buildGraph,
   discussionGraphId,
   focusGraph,
-  layoutRadial,
+  graphPath,
   layoutTree,
+  pageRoute,
   recordTrail,
   sectionGraphId,
 } from "../src/lib/graph.ts";
@@ -84,9 +85,45 @@ describe("unified graph", async () => {
     const sources = items.filter((i) => i.kind === "source").map((i) => i.title);
     expect(sources).toEqual((hierarchy.sourcesAt.get(religion.id) ?? []).map((s) => s.title));
     expect(sources.length).toBeGreaterThan(0);
+    // A discussion (not a quiz), under the page it is placed under.
+    const [place, list] = [...hierarchy.discussionsAt].find(([, l]) =>
+      l.some((d) => d.meta.kind !== "quiz"),
+    )!;
+    const entry = list.find((d) => d.meta.kind !== "quiz")!;
+    const under = buildGraph(derived, place, new Set(), none).items;
+    const discussion = under.find((i) => i.kind === "discussion")!;
+    expect(discussion.id).toBe(discussionGraphId(entry.path));
+    expect(discussion.parentId).toBe(place);
+  });
+
+  it("leaves the quizzes out: the answers given are in the flashcards", () => {
+    const quizzes = [...hierarchy.placeOf.keys()].filter((path) =>
+      [...hierarchy.discussionsAt.values()].some((list) =>
+        list.some((d) => d.path === path && d.meta.kind === "quiz"),
+      ),
+    );
+    expect(quizzes.length).toBeGreaterThan(0);
+    const all = new Set([...tree.nodes.keys()]);
+    const { items } = buildGraph(derived, tree.rootId, all, none);
+    for (const path of quizzes) {
+      expect(items.some((i) => i.id === discussionGraphId(path))).toBe(false);
+      expect(graphPath(derived, discussionGraphId(path))).toBeNull();
+    }
+    expect(items.some((i) => i.kind === "discussion")).toBe(true);
+  });
+
+  it("opens the page of each element", () => {
+    const source = byTitle([...tree.nodes.values()], "Wikipedia: Black Moon Lilith")!;
+    const all = new Set([...tree.nodes.keys()]);
+    const { items } = buildGraph(derived, tree.rootId, all, none);
     const discussion = items.find((i) => i.kind === "discussion")!;
-    expect(discussion.id).toBe(discussionGraphId(discussion.discussion!.path));
-    expect(discussion.parentId).toBe(religion.id);
+    expect(pageRoute(items[0]!)).toEqual({ name: "node", id: tree.rootId });
+    expect(pageRoute(discussion)).toEqual({
+      name: "discussion",
+      path: discussion.discussion!.path,
+    });
+    const section = { id: sectionGraphId(source.id, "a/b"), source, section: { key: "a/b" } };
+    expect(pageRoute(section as never)).toEqual({ name: "node", id: source.id, section: "a/b" });
   });
 
   it("unfolds a knowledge item into its flashcards", () => {
@@ -151,6 +188,38 @@ describe("unified graph", async () => {
     );
   });
 
+  it("finds the branch of any element in the graph of the whole wiki", () => {
+    const religion = byTitle([...tree.nodes.values()], "Religion and beliefs")!;
+    const lilith = [...tree.nodes.values()].find(
+      (n) => n.type === "knowledge" && n.title === "Lilith",
+    )!;
+    expect(graphPath(derived, lilith.id)).toEqual([tree.rootId, religion.id, lilith.id]);
+    expect(graphPath(derived, tree.rootId)).toEqual([tree.rootId]);
+    // A source: under the category it is filed in; the parts of its index, from their key.
+    const source = byTitle([...tree.nodes.values()], "Wikipedia: Black Moon Lilith")!;
+    const category = graphPath(derived, source.filedIn!)!;
+    expect(graphPath(derived, source.id)).toEqual([...category, source.id]);
+    expect(graphPath(derived, sectionGraphId(source.id, "a/b"))).toEqual([
+      ...category,
+      source.id,
+      sectionGraphId(source.id, "a"),
+      sectionGraphId(source.id, "a/b"),
+    ]);
+    // A discussion: under the page it is placed under.
+    const [path, place] = [...hierarchy.placeOf][0]!;
+    expect(graphPath(derived, discussionGraphId(path))).toEqual([
+      ...graphPath(derived, place)!,
+      discussionGraphId(path),
+    ]);
+    // Each branch is one of the graph: shown when it is the active one.
+    for (const id of [lilith.id, source.id, discussionGraphId(path)]) {
+      const branch = graphPath(derived, id)!;
+      expect(focusGraph(derived, tree.rootId, branch, none).activeId).toBe(id);
+    }
+    expect(graphPath(derived, "unknown")).toBeNull();
+    expect(graphPath(derived, discussionGraphId("nowhere.md"))).toBeNull();
+  });
+
   it("stops the branch where it no longer matches the wiki", () => {
     const religion = byTitle([...tree.nodes.values()], "Religion and beliefs")!;
     const cut = focusGraph(derived, tree.rootId, [tree.rootId, religion.id, "gone", "x"], none);
@@ -161,7 +230,7 @@ describe("unified graph", async () => {
     expect(other.items.filter((i) => i.parentId === religion.id).length).toBeGreaterThan(1);
   });
 
-  it("lays the whole demo wiki out without overlap, in both layouts", () => {
+  it("lays the whole demo wiki out without overlap", () => {
     const all = new Set([...tree.nodes.keys()]);
     const { items } = buildGraph(derived, tree.rootId, all, none);
     expect(items.length).toBeGreaterThan(20);
@@ -175,12 +244,7 @@ describe("unified graph", async () => {
     expect(line.length).toBe(deepest.depth + 1);
     const horizontal = layoutTree(items, size, { line });
     expect(overlaps(horizontal, size)).toEqual([]);
-    const radial = layoutRadial(items, size, { line });
-    expect(overlaps(radial.positions, size)).toEqual([]);
-    for (const id of line.slice(1)) {
-      expect(middleOf(horizontal.get(id)!, size(id)).y).toBe(0);
-      expect(middleOf(radial.positions.get(id)!, size(id)).y).toBeCloseTo(0, 6);
-    }
+    for (const id of line) expect(middleOf(horizontal.get(id)!, size(id)).y).toBe(0);
   });
 });
 
@@ -231,15 +295,15 @@ describe("tree layout", () => {
     expect(at.get("a1")!.x).toBe(350 + 240 + 50);
   });
 
-  it("centers each card on the block of its children, the root on y = 0, without overlap", () => {
+  it("stacks each column on its own, the children of a card centered on it, the root on y = 0", () => {
     const at = layoutTree(items, (id) => sizes[id]!, { columnGap: 50, rowGap: 10 });
-    // The children of the root take 270 (200 + 10 + 60), centered on it.
     expect(at.get("r")!.y).toBe(-50);
-    expect(at.get("a1")!.y).toBe(-135);
-    // "a" is as high as its child (200): centered on it.
-    expect(at.get("a")!.y).toBe(-135 + 80);
-    // "b" comes after the block of "a".
-    expect(at.get("b")!.y).toBe(-135 + 210);
+    // The children of the root take 110 (40 + 10 + 60), centered on it: "b" right below "a",
+    // however high the child of "a" is.
+    expect(at.get("a")!.y).toBe(-55);
+    expect(at.get("b")!.y).toBe(-55 + 40 + 10);
+    // The child of "a", centered on it (at -35).
+    expect(at.get("a1")!.y).toBe(-35 - 100);
     expect(overlaps(at, (id) => sizes[id]!)).toEqual([]);
   });
 });
@@ -301,34 +365,34 @@ describe("branch of the active item", () => {
     expect(center("b3").y).toBeGreaterThan(0);
     // Below the active item, its children are centered on it.
     expect(center("x").y).toBe(0);
-    // The children of "a" stay clear of the branch of "b".
+    // The siblings of "b" stay right above and below it, whatever its children take…
+    expect(center("a").y).toBe(-46 - 14 - 46);
+    expect(center("c").y).toBe(46 + 14 + 46);
+    // …and the children of "a" are pushed clear of those of "b".
     expect(center("a2").y).toBeLessThan(at.get("b1")!.y);
     expect(overlaps(at, size)).toEqual([]);
   });
 
-  it("is a ray from the center in the concentric layout, each level on one circle", () => {
-    const line = alignedBranch(items, "b2", new Map());
-    const { positions, radii } = layoutRadial(items, size, { line });
-    const center = (id: string) => middleOf(positions.get(id)!, size(id));
-    expect(center("r")).toEqual({ x: 0, y: 0 });
-    for (const item of items) {
-      const c = center(item.id);
-      expect(Math.hypot(c.x, c.y)).toBeCloseTo(radii[item.depth]!, 6);
-    }
-    expect(radii[1]).toBeGreaterThan(0);
-    expect(radii[2]).toBeGreaterThan(radii[1]!);
-    expect(radii[3]).toBeGreaterThan(radii[2]!);
-    // The branch on the ray that goes right from the center.
-    for (const id of ["b", "b2"]) {
-      expect(center(id).y).toBeCloseTo(0, 6);
-      expect(center(id).x).toBeGreaterThan(0);
-    }
-    // The siblings before above it, the siblings after below it.
-    expect(center("a").y).toBeLessThan(0);
-    expect(center("c").y).toBeGreaterThan(0);
-    expect(center("b1").y).toBeLessThan(0);
-    expect(center("b3").y).toBeGreaterThan(0);
-    expect(overlaps(positions, size)).toEqual([]);
+  it("keeps the siblings of the active item right above and below it, however many children it has", () => {
+    // What the graph shows: the branch, the siblings of the active item, its 30 children.
+    const shown = [
+      { id: "r", parentId: null, depth: 0 },
+      { id: "s1", parentId: "r", depth: 1 },
+      { id: "active", parentId: "r", depth: 1 },
+      { id: "s2", parentId: "r", depth: 1 },
+      ...Array.from({ length: 30 }, (_, i) => ({ id: `k${i}`, parentId: "active", depth: 2 })),
+    ];
+    const sized: Sized = (id) =>
+      id === "active" ? { width: 352, height: 320 } : { width: 240, height: 92 };
+    const at = layoutTree(shown, sized, { line: ["r", "active"] });
+    const center = (id: string) => middleOf(at.get(id)!, sized(id));
+    expect(center("active").y).toBe(0);
+    expect(center("s1").y).toBe(-160 - 14 - 46);
+    expect(center("s2").y).toBe(160 + 14 + 46);
+    // Its children, centered on it, far above and below.
+    expect(center("k0").y + center("k29").y).toBeCloseTo(0, 6);
+    expect(center("k0").y).toBeLessThan(center("s1").y - 1000);
+    expect(overlaps(at, sized)).toEqual([]);
   });
 
   it("never overlaps, whatever the tree and the active item", () => {
@@ -347,11 +411,13 @@ describe("branch of the active item", () => {
       const line = alignedBranch(big, active, new Map());
       const horizontal = layoutTree(big, sized, { line });
       expect(overlaps(horizontal, sized)).toEqual([]);
-      const radial = layoutRadial(big, sized, { line });
-      expect(overlaps(radial.positions, sized)).toEqual([]);
-      for (const id of line) {
-        expect(middleOf(horizontal.get(id)!, sized(id)).y).toBe(0);
-        expect(middleOf(radial.positions.get(id)!, sized(id)).y).toBeCloseTo(0, 6);
+      for (const id of line) expect(middleOf(horizontal.get(id)!, sized(id)).y).toBe(0);
+      // The children of each item in the order of the tree, the groups in the order of their parents.
+      const ys = (ids: string[]) => ids.map((id) => horizontal.get(id)!.y);
+      for (const item of big) {
+        const kids = big.filter((b) => b.parentId === item.id).map((b) => b.id);
+        const at = ys(kids);
+        expect(at).toEqual([...at].sort((p, q) => p - q));
       }
     }
   });

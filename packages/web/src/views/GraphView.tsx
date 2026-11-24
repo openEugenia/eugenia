@@ -4,52 +4,37 @@
  * discussions placed under the pages — as one tree, drawn with xyflow. Around the active card,
  * only its branch from the root, its siblings and its children are shown, and the active card is
  * brought to the center of the screen at its real size. Only the links of this tree are drawn.
- * The layout is computed, never dragged: a tree from left to right, or concentric circles around
- * the root (one circle per depth); in both, the branch of the active card lies on one straight
- * line. The arrow keys move along the hierarchy. The active card shows its content; the space bar
- * (or a double click, or its button) opens it in a window with every action on it, and the menu
- * (M) gathers everything else the app does: the graph alone is enough to reach all of it. Coming
- * back to the graph, the active card is the one left.
+ * The layout is computed, never dragged: a tree from left to right, the branch of the active card
+ * on one straight line, each column stacked on its own (the siblings of the active card stay right
+ * above and below it, however many children it has). The arrow keys move along the hierarchy.
+ * The active card shows its content; the space bar (or a double click, or its button) opens its
+ * page in a window, with every action on it, and the menu (M) gathers everything else the app
+ * does. The activities (editor, quiz, discussion, extraction, library, settings…) open in that
+ * window too, and a link to an element moves the graph to it: the graph alone is enough to do
+ * everything. The active card and the activity open are in the address (`at`, `open`): a link to
+ * them can be shared, and the Back button of the browser closes the window. Coming back to the
+ * graph, the active card is the one left.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   Background,
   BackgroundVariant,
-  BaseEdge,
   getViewportForBounds,
   MiniMap,
   Panel,
   ReactFlow,
   ReactFlowProvider,
-  useInternalNode,
   useReactFlow,
   useStoreApi,
-  ViewportPortal,
   type AriaLabelConfig,
   type Edge,
-  type EdgeProps,
-  type EdgeTypes,
-  type InternalNode,
   type NodeChange,
   type NodeTypes,
 } from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
-import {
-  ArrowUpLeft,
-  Keyboard,
-  LayoutGrid,
-  Map as MapIcon,
-  Minus,
-  Network,
-  Orbit,
-  Plus,
-  Scan,
-  type LucideIcon,
-} from "lucide-react";
+import { ArrowUpLeft, Keyboard, LayoutGrid, Map as MapIcon, Minus, Plus, Scan } from "lucide-react";
 import {
   hierarchyAncestors,
-  isCategory,
-  placementProblem,
   readSourceIndex,
   sourceIndexPages,
   type SourceIndexNode,
@@ -57,40 +42,47 @@ import {
 import {
   GraphCard,
   GraphContext,
-  GraphDetails,
   KIND_LABELS,
   type GraphCardNode,
   type GraphContextValue,
-  type GraphDialog,
 } from "../components/GraphCard.tsx";
-import {
-  DeleteDialog,
-  moveWithConfirmation,
-  VisibilityDialog,
-} from "../components/NodeActions.tsx";
+import { Loading } from "../components/common.tsx";
+import { ErrorBoundary } from "../components/ErrorBoundary.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { WikiMenu } from "../components/WikiMenu.tsx";
-import { NodePicker } from "../components/NodePicker.tsx";
-import { fileSource } from "../components/SourcePanels.tsx";
 import {
   alignedBranch,
-  branchTo,
+  discussionGraphId,
   focusGraph,
-  layoutRadial,
+  graphPath,
   layoutTree,
+  pageRoute,
   recordTrail,
+  sectionGraphId,
   type GraphItem,
   type GraphKind,
   type Point,
-  type RadialLayout,
   type Size,
 } from "../lib/graph.ts";
 import { plural } from "../lib/format.ts";
 import { useCanEdit, useDerived, useIsOwner } from "../lib/hooks.ts";
 import { branchMasteryMap } from "../lib/mastery.ts";
-import { href } from "../lib/router.ts";
+import {
+  address,
+  graphActivity,
+  hostNavigation,
+  href,
+  linkRoute,
+  navigate,
+  routeNodeId,
+  type GraphState,
+  type NavigateOptions,
+  type Route,
+} from "../lib/router.ts";
+import type { Derived } from "../lib/workspace.ts";
 import { errorMessage, toast } from "../store/ui.ts";
 import { useWiki } from "../store/wiki.ts";
+import { WikiRoute } from "./WikiRoute.tsx";
 
 const NODE_TYPES: NodeTypes = { item: GraphCard };
 
@@ -115,7 +107,7 @@ const KINDS: GraphKind[] = [
 
 const ARIA_LABELS: Partial<AriaLabelConfig> = {
   "node.a11yDescription.default":
-    "Press enter to select a card, space to open it with all its actions. The arrow keys move through the hierarchy: left to the parent, right to the children, up and down to the siblings. M opens the menu of the wiki.",
+    "Press enter to select a card, space to open its page, with all its actions. The arrow keys move through the hierarchy: left to the parent, right to the children, up and down to the siblings. M opens the menu of the wiki.",
 };
 
 const ARROWS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
@@ -131,41 +123,102 @@ function estimate(item: GraphItem, selected: boolean): Size {
   return { width: item.kind === "flashcard" ? 208 : 240, height: 92 };
 }
 
-type GraphLayout = "tree" | "radial";
-
-const LAYOUTS: { id: GraphLayout; label: string; title: string; icon: LucideIcon }[] = [
-  { id: "tree", label: "Tree", title: "Tree, from left to right", icon: Network },
-  {
-    id: "radial",
-    label: "Concentric",
-    title: "Concentric circles around the root, one per level",
-    icon: Orbit,
-  },
-];
-
 const OVERVIEW_KEY = "eugenia:graph-overview";
-const LAYOUT_KEY = "eugenia:graph-layout";
 
 /** Where the active card of a graph is kept, to come back to it. */
 function activeKey(workspace: string, focusId: string): string {
   return `eugenia:graph-active:${workspace}:${focusId}`;
 }
 
-/** The branch of the active card left in this graph (root first), else the root alone. */
-function loadPath(workspace: string, focusId: string): string[] {
+function saveActive(workspace: string, focusId: string, id: string): void {
   try {
-    const list: unknown = JSON.parse(localStorage.getItem(activeKey(workspace, focusId)) ?? "[]");
-    if (
-      Array.isArray(list) &&
-      list[0] === focusId &&
-      list.every((v): v is string => typeof v === "string")
-    ) {
-      return list;
-    }
+    localStorage.setItem(activeKey(workspace, focusId), JSON.stringify(id));
   } catch {
-    // storage unavailable or unreadable
+    // storage unavailable
   }
-  return [focusId];
+}
+
+/** The card of a graph left active last time, if any. */
+function loadActive(workspace: string, focusId: string): string | undefined {
+  try {
+    const value: unknown = JSON.parse(
+      localStorage.getItem(activeKey(workspace, focusId)) ?? "null",
+    );
+    // (An earlier version kept its whole branch.)
+    const id: unknown = Array.isArray(value) ? value.at(-1) : value;
+    return typeof id === "string" ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Number of windows (pages, activities) opened from the graph up to this entry of the history
+ * (0: none).
+ */
+function windowDepth(): number {
+  const state: unknown = history.state;
+  const depth =
+    state && typeof state === "object"
+      ? (state as { graphWindows?: unknown }).graphWindows
+      : undefined;
+  return typeof depth === "number" && depth > 0 ? depth : 0;
+}
+
+/** The state of the graph in its address, without empty values. */
+function clean(state: GraphState): GraphState {
+  return {
+    ...(state.at ? { at: state.at } : {}),
+    ...(state.open ? { open: state.open } : {}),
+  };
+}
+
+/** Activities where the user writes: Escape does not close their window. */
+const WORK = new Set<Route["name"]>([
+  "edit",
+  "new",
+  "extract",
+  "quiz",
+  "discussion",
+  "ask",
+  "settings",
+]);
+
+const ACTIVITY_LABELS: Partial<Record<Route["name"], string>> = {
+  node: "Page",
+  edit: "Edit",
+  new: "New",
+  extract: "Extract knowledge",
+  quiz: "Quiz",
+  discussion: "Discussion",
+  discussions: "Discussions",
+  library: "Library",
+  ask: "Questions",
+  dashboard: "Dashboard",
+  search: "Search",
+  settings: "Settings",
+  changes: "Changes and synchronization",
+  summaries: "Sub-wiki descriptions",
+  tasks: "Eugenia's tasks",
+};
+
+/** Title of the window of an activity: what it is, and on which element. */
+function activityTitle(route: Route, derived: Derived): string {
+  const titleOf = (id: string | undefined): string | undefined =>
+    id === undefined ? undefined : derived.tree.nodes.get(id)?.title;
+  if (route.name === "new") {
+    const where = titleOf(route.category) ?? titleOf(route.parentId);
+    return `New ${route.type}${where ? ` · ${where}` : ""}`;
+  }
+  if (route.name === "discussion") {
+    const label = route.kind === "note" ? "Quick note" : "Discussion";
+    const about = titleOf(route.about);
+    return about ? `${label} · ${about}` : label;
+  }
+  const label = ACTIVITY_LABELS[route.name] ?? "Eugenia";
+  const id = "id" in route ? route.id : undefined;
+  const about = titleOf(id);
+  return about ? `${label} · ${about}` : label;
 }
 
 function loadOverview(): boolean {
@@ -173,14 +226,6 @@ function loadOverview(): boolean {
     return localStorage.getItem(OVERVIEW_KEY) === "shown";
   } catch {
     return false;
-  }
-}
-
-function loadLayout(): GraphLayout {
-  try {
-    return localStorage.getItem(LAYOUT_KEY) === "radial" ? "radial" : "tree";
-  } catch {
-    return "tree";
   }
 }
 
@@ -241,43 +286,8 @@ function useMovingPositions(
   return shown;
 }
 
-function middle(node: InternalNode): Point {
-  return {
-    x: node.internals.positionAbsolute.x + (node.measured.width ?? 0) / 2,
-    y: node.internals.positionAbsolute.y + (node.measured.height ?? 0) / 2,
-  };
-}
-
-/** Concentric layout: a straight link between the centers of two cards, drawn under them. */
-function CenterEdge({ id, source, target }: EdgeProps) {
-  const from = useInternalNode(source);
-  const to = useInternalNode(target);
-  if (!from || !to) return null;
-  const a = middle(from);
-  const b = middle(to);
-  return <BaseEdge id={id} path={`M ${a.x},${a.y} L ${b.x},${b.y}`} interactionWidth={0} />;
-}
-
-const EDGE_TYPES: EdgeTypes = { center: CenterEdge };
-
-/** Concentric layout: the circle of each level, under the cards. */
-function Rings({ radii, center }: { radii: readonly number[]; center: Point }) {
-  const outer = Math.max(0, ...radii);
-  if (outer === 0) return null;
-  return (
-    <svg
-      className="graph-rings"
-      aria-hidden="true"
-      width={outer * 2}
-      height={outer * 2}
-      style={{ left: center.x - outer, top: center.y - outer }}
-    >
-      {radii.map((r, depth) => r > 0 && <circle key={depth} cx={outer} cy={outer} r={r} />)}
-    </svg>
-  );
-}
-
-function Graph({ focusId }: { focusId: string | undefined }) {
+function Graph({ focusId, state }: { focusId: string | undefined; state: GraphState }) {
+  const { at, open } = state;
   const derived = useDerived();
   const owner = useIsOwner();
   const editable = useCanEdit();
@@ -288,18 +298,29 @@ function Graph({ focusId }: { focusId: string | undefined }) {
   const store = useStoreApi();
   const screen = useRef<HTMLDivElement>(null);
 
-  // The branch of the active card from the root (the active card last): what is shown.
-  const [path, setPath] = useState<readonly string[]>(() => loadPath(workspace.key, focus.id));
-  const [selected, setSelected] = useState<string | null>(() => path.at(-1) ?? focus.id);
+  // The active card is in the address (`at`); left out, the one left last time, else the root.
+  // While the history goes back over windows to follow a link, the card it leads to.
+  const pending = useRef<string | null>(null);
+  const wanted = pending.current ?? at ?? loadActive(workspace.key, focus.id);
+  // The active card is selected, unless the user unselected it (a click on the background).
+  const [unselected, setUnselected] = useState<string | null>(null);
   // Child last visited from each card (parent → child): the right arrow goes back to it.
   const [trail, setTrail] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [layout, setLayout] = useState<GraphLayout>(loadLayout);
   const [sizes, setSizes] = useState<Map<string, Size>>(new Map());
   const [indexes, setIndexes] = useState<Map<string, LoadedIndex>>(new Map());
-  const [dialog, setDialog] = useState<GraphDialog | null>(null);
-  // Card opened in a window with its actions (space bar), menu of the wiki (M).
-  const [details, setDetails] = useState<string | null>(null);
+  // Menu of the wiki (M).
   const [menu, setMenu] = useState(false);
+  // The address of this graph in a given state.
+  const graphRoute = useCallback(
+    (next: GraphState): Route =>
+      focusId ? { name: "graph", id: focusId, ...clean(next) } : { name: "root", ...clean(next) },
+    [focusId],
+  );
+  // Activity open in a window over the graph (page, editor, quiz, discussion…): in the address.
+  const activity = useMemo(
+    () => graphActivity(graphRoute(open ? { open } : {})),
+    [graphRoute, open],
+  );
   // Overview of the whole graph (minimap): optional, it hides a corner of the graph.
   const [overview, setOverview] = useState(loadOverview);
   useEffect(() => {
@@ -310,13 +331,6 @@ function Graph({ focusId }: { focusId: string | undefined }) {
       // storage unavailable
     }
   }, [overview]);
-  useEffect(() => {
-    try {
-      localStorage.setItem(LAYOUT_KEY, layout);
-    } catch {
-      // storage unavailable
-    }
-  }, [layout]);
   const loading = useRef(new Set<string>());
   // The view follows a card (none: the active one), centered at its real size, for a moment once
   // it is measured (its text is read, it grows); `until`: set at the first centering.
@@ -333,11 +347,18 @@ function Graph({ focusId }: { focusId: string | undefined }) {
     return map;
   }, [indexes, tree]);
 
+  // The branch of the active card, from the root of this graph.
+  const path = useMemo(() => {
+    const full = wanted ? graphPath(derived, wanted) : null;
+    const from = full ? full.indexOf(focus.id) : -1;
+    return full && from >= 0 ? full.slice(from) : [focus.id];
+  }, [derived, wanted, focus.id]);
   const graph = useMemo(
     () => focusGraph(derived, focus.id, path, indexMap),
     [derived, focus.id, path, indexMap],
   );
   const { activeId } = graph;
+  const selected = unselected === activeId ? null : activeId;
   const byId = useMemo(() => new Map(graph.items.map((i) => [i.id, i])), [graph.items]);
 
   // The index of a source is read once, when the source (or a part of it) is active.
@@ -379,15 +400,11 @@ function Graph({ focusId }: { focusId: string | undefined }) {
     (id: string): Size => sizes.get(id) ?? estimate(byId.get(id)!, id === selected),
     [byId, sizes, selected],
   );
-  const laid = useMemo<RadialLayout>(
-    () =>
-      layout === "radial"
-        ? layoutRadial(graph.items, sizeOf, { line })
-        : { positions: layoutTree(graph.items, sizeOf, { line }), radii: [] },
-    [layout, graph.items, sizeOf, line],
-  );
   // Where the cards go, and where they are shown while they move there.
-  const positions = laid.positions;
+  const positions = useMemo(
+    () => layoutTree(graph.items, sizeOf, { line }),
+    [graph.items, sizeOf, line],
+  );
   const shown = useMovingPositions(positions, snap);
 
   const nodes = useMemo<GraphCardNode[]>(
@@ -417,28 +434,74 @@ function Graph({ focusId }: { focusId: string | undefined }) {
     () =>
       graph.edges.map((e) => ({
         ...e,
-        type: layout === "radial" ? "center" : "smoothstep",
+        type: "smoothstep",
         selectable: false,
         focusable: false,
         className: `graph-edge graph-edge--${byId.get(e.target)?.kind ?? "category"}${
           onBranch.has(e.target) ? " is-branch" : ""
         }`,
       })),
-    [graph.edges, byId, layout, onBranch],
+    [graph.edges, byId, onBranch],
   );
 
-  const latest = useRef({ positions, sizes, items: graph.items, activeId, selected, trail });
-  latest.current = { positions, sizes, items: graph.items, activeId, selected, trail };
+  const latest = useRef({
+    positions,
+    sizes,
+    items: graph.items,
+    activeId,
+    selected,
+    trail,
+    activity,
+  });
+  latest.current = {
+    positions,
+    sizes,
+    items: graph.items,
+    activeId,
+    selected,
+    trail,
+    activity,
+  };
 
-  /** Makes a card the active one: selected, its branch, siblings and children shown, centered. */
-  const activate = useCallback((id: string) => {
-    const branch = branchTo(latest.current.items, id);
-    if (branch.length === 0) return;
-    setPath(branch);
-    setSelected(id);
-    setTrail((prev) => recordTrail(prev, branch));
-    follow.current = { id, duration: MOVE_MS, until: null };
-  }, []);
+  // Another graph: the cards jump to their place, then the view is centered at once.
+  useEffect(() => {
+    snap.current = true;
+    follow.current = { duration: 0, until: null };
+    setMenu(false);
+    setUnselected(null);
+  }, [focus.id, workspace.key]);
+
+  // Another active card: its branch remembered (the right arrow comes back to it), the view
+  // centered on it, the card kept to come back to it.
+  useEffect(() => {
+    setTrail((prev) => recordTrail(prev, graph.branch));
+    follow.current = { duration: snap.current ? 0 : MOVE_MS, until: null };
+    saveActive(workspace.key, focus.id, activeId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId]);
+
+  // An address without its active card (the graph reached from elsewhere): the one left there.
+  useEffect(() => {
+    if (at) return;
+    const saved = loadActive(workspace.key, focus.id);
+    if (saved && saved !== focus.id) {
+      navigate(graphRoute({ at: saved, ...(open ? { open } : {}) }), { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [at, focus.id]);
+
+  /**
+   * Makes a card the active one, its branch, siblings and children shown, centered: in the
+   * address, in place of the previous one (moving through the graph adds no step to the history).
+   */
+  const activate = useCallback(
+    (id: string) => {
+      setUnselected(null);
+      follow.current = { duration: MOVE_MS, until: null };
+      if (id !== latest.current.activeId) navigate(graphRoute({ at: id }), { replace: true });
+    },
+    [graphRoute],
+  );
 
   // Measured sizes (the layout uses them) and selection.
   const onNodesChange = useCallback(
@@ -460,35 +523,159 @@ function Graph({ focusId }: { focusId: string | undefined }) {
       if (chosen && chosen.type === "select") {
         activate(chosen.id);
       } else if (changes.some((c) => c.type === "select" && !c.selected)) {
-        setSelected(null);
+        setUnselected(latest.current.activeId);
       }
     },
     [activate],
   );
 
-  // Another graph: its active card left last time (the root at first).
-  useEffect(() => {
-    const saved = loadPath(workspace.key, focus.id);
-    snap.current = true;
-    follow.current = { duration: 0, until: null };
-    setPath(saved);
-    setSelected(saved.at(-1) ?? focus.id);
-    setDetails(null);
-    setMenu(false);
-  }, [focus.id, workspace.key]);
-  useEffect(() => {
-    if (path[0] !== focus.id) return;
-    try {
-      localStorage.setItem(activeKey(workspace.key, focus.id), JSON.stringify(path));
-    } catch {
-      // storage unavailable
-    }
-  }, [path, focus.id, workspace.key]);
+  /**
+   * Opens an activity over the graph: a new entry of the history (the Back button closes it), or
+   * the current one replaced (`replace`: the same activity going on under another address).
+   */
+  const showActivity = useCallback(
+    (route: Route, options: NavigateOptions = {}) => {
+      setMenu(false);
+      const target = graphRoute({ at: latest.current.activeId, open: address(route) });
+      if (options.replace) navigate(target, { replace: true });
+      else navigate(target, { state: { graphWindows: windowDepth() + 1 } });
+    },
+    [graphRoute],
+  );
 
-  // A card gone (moved, deleted) closes its window.
+  /**
+   * Opens the page of a card in the window, with every action on it: a new entry of the history
+   * (the Back button closes it). The card becomes the active one.
+   */
+  const openPage = useCallback(
+    (id: string) => {
+      const item = latest.current.items.find((i) => i.id === id);
+      if (!item) return;
+      const route = pageRoute(item);
+      if (latest.current.activity && href(latest.current.activity) === href(route)) return;
+      setMenu(false);
+      navigate(graphRoute({ at: id, open: address(route) }), {
+        state: { graphWindows: windowDepth() + 1 },
+      });
+    },
+    [graphRoute],
+  );
+
+  /**
+   * Back to the graph alone: the history goes back over the windows opened from it (as many Back
+   * buttons), else the address loses them (a shared link).
+   */
+  const closeWindows = useCallback(() => {
+    const { activity: opened, activeId: current } = latest.current;
+    if (!opened) return;
+    const depth = windowDepth();
+    if (depth > 0) history.go(-depth);
+    else navigate(graphRoute({ at: current }), { replace: true });
+  }, [graphRoute]);
+
+  /**
+   * Moves the graph to an element: its branch, its card active — in the graph of the whole wiki
+   * when it is outside this one. False when it is not in the graph. Following a link is a step of
+   * the history: the windows opened from the graph are closed (back over them), then the element
+   * is shown, unless it already was.
+   */
+  const reveal = useCallback(
+    (id: string): boolean => {
+      const current = useWiki.getState().derived;
+      const full = current ? graphPath(current, id) : null;
+      if (!full) return false;
+      setMenu(false);
+      if (!full.includes(focus.id)) {
+        navigate({ name: "root", at: id });
+        return true;
+      }
+      const { activity: opened, activeId: shown } = latest.current;
+      const depth = windowDepth();
+      if (opened && depth > 0) {
+        pending.current = id;
+        history.go(-depth);
+      } else if (opened || id !== shown) {
+        navigate(graphRoute({ at: id }));
+      }
+      return true;
+    },
+    [focus.id, graphRoute],
+  );
+
+  // Back over the windows to follow a link: then the step to the element it leads to.
   useEffect(() => {
-    if (details !== null && !byId.has(details)) setDetails(null);
-  }, [details, byId]);
+    const id = pending.current;
+    if (id === null || open) return;
+    pending.current = null;
+    if (id !== (at ?? focus.id)) navigate(graphRoute({ at: id }));
+  }, [at, open, focus.id, graphRoute]);
+
+  // Behind the window of an activity (opened here or from a shared link), the graph shows the
+  // element it is about.
+  useEffect(() => {
+    const current = useWiki.getState().derived;
+    if (!activity || !current) return;
+    const id =
+      activity.name === "new" ? (activity.category ?? activity.parentId) : routeNodeId(activity);
+    const target =
+      activity.name === "discussion" && activity.path
+        ? discussionGraphId(activity.path)
+        : activity.name === "node" && activity.section && id
+          ? sectionGraphId(id, activity.section)
+          : id;
+    if (!target || target === current.tree.libraryId) return;
+    const full = graphPath(current, target);
+    if (full?.includes(focus.id) && target !== latest.current.activeId) {
+      navigate(graphRoute({ at: target, ...(open ? { open } : {}) }), { replace: true });
+    }
+    // Each time another activity opens (not when the graph moves under it).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activity]);
+
+  /**
+   * In-app navigations from the graph and its windows (links, the end of an activity): an
+   * element is shown in the graph, an activity in a window over it; only another graph or
+   * another wiki leaves it.
+   */
+  const host = useCallback(
+    (route: Route, options: NavigateOptions): boolean => {
+      switch (route.name) {
+        case "root":
+        case "graph":
+        case "new-wiki":
+        case "not-found":
+          return false;
+        case "node": {
+          const library = useWiki.getState().derived?.tree.libraryId;
+          const id = route.section ? sectionGraphId(route.id, route.section) : route.id;
+          if (route.id !== library && reveal(id)) return true;
+          break;
+        }
+      }
+      showActivity(route, options);
+      return true;
+    },
+    [reveal, showActivity],
+  );
+  useEffect(() => hostNavigation(host), [host]);
+  // The links of the graph and of its windows (those of the side tree and of the app bar lead to
+  // pages): before the app follows them (see `startRouting`).
+  useEffect(() => {
+    const element = screen.current;
+    if (!element) return;
+    const onClick = (event: MouseEvent): void => {
+      if (event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+      if (!(link instanceof HTMLAnchorElement) || link.target || link.hasAttribute("download"))
+        return;
+      if (link.getAttribute("href") === "#") return;
+      const route = linkRoute(link.href);
+      if (route && host(route, {})) event.preventDefault();
+    };
+    element.addEventListener("click", onClick);
+    return () => element.removeEventListener("click", onClick);
+  }, [host]);
 
   /** Centers this card on the screen, at its real size (once it is measured). */
   const centerOn = useCallback(
@@ -549,7 +736,7 @@ function Graph({ focusId }: { focusId: string | undefined }) {
    * Arrow keys, from the active card: left to its parent, right to its children (the child last
    * visited, else the first one), up and down to its siblings.
    */
-  const navigate = useCallback(
+  const move = useCallback(
     (key: string): boolean => {
       const { items, activeId: from, selected: chosen, trail: visited } = latest.current;
       const current = items.find((i) => i.id === from);
@@ -599,21 +786,15 @@ function Graph({ focusId }: { focusId: string | undefined }) {
         // The focused card (selected by the space bar too), else the active one.
         const card = target?.closest(".react-flow__node")?.getAttribute("data-id");
         const { items, activeId: current } = latest.current;
-        setDetails(card && items.some((i) => i.id === card) ? card : current);
+        openPage(card && items.some((i) => i.id === card) ? card : current);
         event.preventDefault();
         return;
       }
-      if (navigate(event.key)) event.preventDefault();
+      if (move(event.key)) event.preventDefault();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [navigate]);
-
-  const changeLayout = (next: GraphLayout): void => {
-    if (next === layout) return;
-    setLayout(next);
-    follow.current = { id: activeId, duration: MOVE_MS, until: null };
-  };
+  }, [move, openPage]);
 
   const mastery = useMemo(() => branchMasteryMap(tree, derived.mastery), [tree, derived.mastery]);
   const context = useMemo<GraphContextValue>(
@@ -623,19 +804,14 @@ function Graph({ focusId }: { focusId: string | undefined }) {
       focusId: focus.id,
       threshold: derived.config.mastery.reminder_threshold,
       mastery,
-      openDialog: (next) => {
-        setDetails(null);
-        setDialog(next);
-      },
-      openDetails: setDetails,
+      openPage,
     }),
-    [owner, editable, focus.id, derived.config.mastery.reminder_threshold, mastery],
+    [owner, editable, focus.id, derived.config.mastery.reminder_threshold, mastery, openPage],
   );
 
   const chain = focus.id === tree.rootId ? [] : hierarchyAncestors(tree, focus);
   const parent = chain.at(-1);
   const shownKinds = new Set(graph.items.map((i) => i.kind));
-  const detailsItem = details === null ? undefined : byId.get(details);
 
   return (
     <div className="graph-screen" ref={screen}>
@@ -679,20 +855,6 @@ function Graph({ focusId }: { focusId: string | undefined }) {
           >
             <LayoutGrid aria-hidden="true" /> <span className="graph-screen__label">Menu</span>
           </button>
-          <div className="graph-layouts" role="group" aria-label="Layout">
-            {LAYOUTS.map(({ id, label, title, icon: Icon }) => (
-              <button
-                key={id}
-                type="button"
-                className="oe-button oe-button--ghost oe-button--sm"
-                aria-pressed={layout === id}
-                title={title}
-                onClick={() => changeLayout(id)}
-              >
-                <Icon aria-hidden="true" /> <span className="graph-screen__label">{label}</span>
-              </button>
-            ))}
-          </div>
         </div>
         <div className="graph-screen__meta">
           <ul className="legend graph-legend" aria-label="Kinds of elements">
@@ -706,20 +868,19 @@ function Graph({ focusId }: { focusId: string | undefined }) {
           <p className="graph-hint">
             <Keyboard aria-hidden="true" /> <kbd className="kbd">←</kbd> parent ·{" "}
             <kbd className="kbd">→</kbd> children · <kbd className="kbd">↑</kbd>{" "}
-            <kbd className="kbd">↓</kbd> siblings · <kbd className="kbd">Space</kbd> actions ·{" "}
+            <kbd className="kbd">↓</kbd> siblings · <kbd className="kbd">Space</kbd> page ·{" "}
             <kbd className="kbd">M</kbd> menu
           </p>
         </div>
       </header>
       <GraphContext.Provider value={context}>
-        <div className={`graph-canvas graph-canvas--${layout}`}>
+        <div className="graph-canvas">
           <ReactFlow<GraphCardNode>
             nodes={nodes}
             edges={edges}
             nodeTypes={NODE_TYPES}
-            edgeTypes={EDGE_TYPES}
             onNodesChange={onNodesChange}
-            onNodeDoubleClick={(_, node) => setDetails(node.id)}
+            onNodeDoubleClick={(_, node) => openPage(node.id)}
             nodesDraggable={false}
             nodesConnectable={false}
             edgesFocusable={false}
@@ -740,11 +901,6 @@ function Graph({ focusId }: { focusId: string | undefined }) {
             aria-label={`Graph of ${focus.title}`}
           >
             <Background variant={BackgroundVariant.Dots} gap={24} size={1} />
-            {layout === "radial" && (
-              <ViewportPortal>
-                <Rings radii={laid.radii} center={ORIGIN} />
-              </ViewportPortal>
-            )}
             <Panel position="bottom-left" className="graph-controls">
               <button
                 type="button"
@@ -799,66 +955,36 @@ function Graph({ focusId }: { focusId: string | undefined }) {
             )}
           </ReactFlow>
         </div>
-        <Modal
-          title={detailsItem?.title ?? ""}
-          open={detailsItem !== undefined}
-          onClose={() => setDetails(null)}
-        >
-          {detailsItem && <GraphDetails item={detailsItem} />}
-        </Modal>
         <Modal title="Menu" open={menu} onClose={() => setMenu(false)}>
           <WikiMenu onClose={() => setMenu(false)} />
         </Modal>
+        <Modal
+          title={activity ? activityTitle(activity, derived) : ""}
+          open={activity !== null}
+          onClose={closeWindows}
+          sheet
+          dismissible={activity === null || !WORK.has(activity.name)}
+          closeLabel="Back to the graph"
+        >
+          {activity && (
+            <div className="activity">
+              <ErrorBoundary resetKey={href(activity)}>
+                <Suspense fallback={<Loading />}>
+                  <WikiRoute route={activity} />
+                </Suspense>
+              </ErrorBoundary>
+            </div>
+          )}
+        </Modal>
       </GraphContext.Provider>
-
-      {dialog?.kind === "visibility" && (
-        <VisibilityDialog node={dialog.node} open onClose={() => setDialog(null)} />
-      )}
-      {dialog?.kind === "delete" && (
-        <DeleteDialog node={dialog.node} open stay onClose={() => setDialog(null)} />
-      )}
-      {dialog?.kind === "move" && (
-        <NodePicker
-          open
-          title={`Move "${dialog.node.title}" under…`}
-          tree={tree}
-          filter={(n) =>
-            n.id !== dialog.node.id &&
-            !n.path.startsWith(`${dialog.node.path}/`) &&
-            n.id !== dialog.node.parentId &&
-            placementProblem(tree, dialog.node, n.id) === null
-          }
-          onClose={() => setDialog(null)}
-          onSelect={(target) => {
-            const node = dialog.node;
-            setDialog(null);
-            void moveWithConfirmation(node.id, target.id);
-          }}
-        />
-      )}
-      {dialog?.kind === "file" && (
-        <NodePicker
-          open
-          title={`File "${dialog.node.title}" in…`}
-          hint="The category of the wiki this source deals with: it then appears in this category, and questions about it search it."
-          tree={tree}
-          filter={(n) => isCategory(n) && n.id !== dialog.node.filedIn}
-          onClose={() => setDialog(null)}
-          onSelect={(target) => {
-            const node = dialog.node;
-            setDialog(null);
-            fileSource(node, target).catch((error: unknown) => toast(errorMessage(error), "error"));
-          }}
-        />
-      )}
     </div>
   );
 }
 
-export function GraphView({ id }: { id?: string }) {
+export function GraphView({ id, state }: { id?: string; state: GraphState }) {
   return (
     <ReactFlowProvider>
-      <Graph focusId={id} />
+      <Graph focusId={id} state={state} />
     </ReactFlowProvider>
   );
 }

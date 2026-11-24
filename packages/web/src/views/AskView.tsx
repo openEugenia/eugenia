@@ -308,7 +308,7 @@ export function AskView({ id }: { id?: string }) {
           onClose={() => setPicker(false)}
           onSelect={(n) => {
             setPicker(false);
-            navigate(href({ name: "ask", id: n.id }));
+            navigate({ name: "ask", id: n.id });
           }}
         />
       )}

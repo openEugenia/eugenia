@@ -1,14 +1,15 @@
 /**
  * Menu of the unified graph (§9.2, view 0): everything the app does beyond one card — search,
  * questions about the whole wiki, the library, the discussions, new pages and notes, the
- * dashboard, the sub-wiki descriptions, Eugenia's tasks, the changes and the synchronization, the
- * settings, the other wikis — so that the graph is enough to reach all of it. The actions on one
- * card are in its own window (`GraphDetails`).
+ * extraction of knowledge from a text, the dashboard, the sub-wiki descriptions, Eugenia's tasks,
+ * the changes and the synchronization, the settings, the other wikis. They open in a window over
+ * the graph (see `GraphView`); the actions on one card are in its own window (`GraphDetails`).
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Folder,
   GitCommit,
+  Highlighter,
   House,
   LayoutDashboard,
   Library,
@@ -133,6 +134,15 @@ export function WikiMenu({ onClose }: { onClose(): void }) {
               icon={<Plus aria-hidden="true" />}
             >
               Source
+            </Item>
+          ),
+          editable && (
+            <Item
+              key="extract"
+              to={href({ name: "extract" })}
+              icon={<Highlighter aria-hidden="true" />}
+            >
+              Extract knowledge from a text
             </Item>
           ),
           editable && (

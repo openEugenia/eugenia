@@ -3,6 +3,7 @@ import {
   applyVisibility,
   buildTree,
   makePrivateAssignments,
+  makePublicAloneAssignments,
   makePublicAssignments,
   pageMeta,
   planMakePublic,
@@ -59,6 +60,28 @@ describe("visibility", async () => {
     );
     expect(["A", "B", "C", "D"].some((id) => after.tree.nodes.get(id)!.isPublic)).toBe(false);
     expect(after.tree.nodes.get("R")!.isPublic).toBe(true);
+  });
+
+  it("makes a page public in one step: its ancestors with it, every other page as it was", async () => {
+    const files = {
+      ...FILES,
+      "wiki/a/e/index.md": page({ id: "E", title: "E" }),
+      "wiki/a/b/k/index.md": page({ id: "K", type: "knowledge", title: "K" }),
+      "wiki/a/b/k/f/index.md": page({ id: "F", type: "flashcard", title: "F" }),
+    };
+    const w = await memoryWiki(files);
+    const after = async (assignments: Map<string, unknown>) =>
+      (await memoryWiki(applyChanges(files, await applyVisibility(w.view, assignments as never))))
+        .tree;
+    const publicIds = (t: Awaited<ReturnType<typeof after>>) =>
+      [...t.nodes.values()].filter((n) => n.isPublic && n.space !== "library").map((n) => n.id);
+    // B: its ancestors too; its children and the sibling of its parent stay private.
+    const b = await after(makePublicAloneAssignments(w.tree, "B"));
+    expect(publicIds(b).sort()).toEqual(["A", "B", "R"]);
+    expect(b.problems.filter((p) => p.code === "public-under-private")).toEqual([]);
+    // A knowledge item: its flashcards follow it.
+    const k = await after(makePublicAloneAssignments(w.tree, "K"));
+    expect(publicIds(k).sort()).toEqual(["A", "B", "F", "K", "R"]);
   });
 
   it("a new tree computation stays consistent with the metadata", () => {
