@@ -1156,11 +1156,38 @@ dialog.modal::backdrop {
 .graph-screen__tools {
   margin: 0;
 }
-.graph-legend {
+.graph-screen__meta {
   flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--oe-space-1) var(--oe-space-4);
+}
+.graph-legend {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.graph-hint {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--oe-space-1);
+  margin: 0;
+  color: var(--oe-color-text-muted);
+  font-size: var(--oe-font-size-xs);
+}
+.graph-hint svg.lucide {
+  width: 1rem;
+  height: 1rem;
+}
+.graph-layouts {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: var(--oe-border-width) solid var(--oe-color-border);
+  border-radius: var(--oe-radius-md);
 }
 .graph-canvas {
   position: relative;
@@ -1254,11 +1281,35 @@ dialog.modal::backdrop {
 .graph-canvas .react-flow__attribution a {
   color: var(--oe-color-text-muted);
 }
+/* The branch of the active card, from the root: one straight line, drawn stronger. */
+.graph-canvas .graph-edge.is-branch .react-flow__edge-path {
+  stroke: var(--oe-color-primary);
+  stroke-width: 2.5;
+}
+/* Concentric layout: the circle of each level, under the links and the cards. */
+.graph-canvas .react-flow__viewport-portal {
+  z-index: -1;
+}
+.graph-rings {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+}
+.graph-rings circle {
+  fill: none;
+  stroke: var(--oe-color-border-strong);
+  stroke-opacity: 0.55;
+  stroke-width: 1.25;
+  stroke-dasharray: 10 12;
+  /* As thin at every zoom. */
+  vector-effect: non-scaling-stroke;
+}
 .graph-controls {
   display: flex;
   gap: var(--oe-space-1);
 }
-.graph-controls .oe-button[aria-pressed="true"] {
+.graph-controls .oe-button[aria-pressed="true"],
+.graph-layouts .oe-button[aria-pressed="true"] {
   border-color: var(--oe-color-primary);
   background-color: var(--oe-color-primary-subtle);
 }
@@ -1292,6 +1343,9 @@ dialog.modal::backdrop {
     0 0 0 2px color-mix(in srgb, var(--graph-accent) 35%, transparent),
     var(--oe-shadow-md);
   cursor: default;
+}
+.graph-card.is-branch:not(.is-selected) {
+  border-color: var(--graph-accent);
 }
 .graph-card.is-focus {
   background-color: color-mix(in srgb, var(--graph-accent) 7%, var(--oe-color-surface-raised));
@@ -1441,15 +1495,38 @@ dialog.modal::backdrop {
   border-bottom: var(--oe-border-width) solid var(--oe-color-divider);
 }
 .graph-card__row,
-.graph-card__actions {
+.graph-actions__row {
   display: flex;
   flex-wrap: wrap;
   gap: var(--oe-space-1);
 }
-.graph-card__actions .oe-button {
+.graph-actions__row .oe-button {
   padding-inline: var(--oe-space-2);
 }
-.graph-card__toggle {
+/* Actions, in the window of a card and in the menu: labelled groups. */
+.graph-card__actions,
+.wiki-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oe-space-3);
+}
+.graph-actions__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oe-space-1);
+}
+.graph-details__links .link-list {
+  margin: var(--oe-space-1) 0 0;
+}
+/* The active card: its content to read, and its window. */
+.graph-card__open {
+  align-self: flex-start;
+}
+.graph-card__open .kbd {
+  margin-left: var(--oe-space-1);
+}
+/* Children not shown (only those of the active card are): how many. */
+.graph-card__more {
   position: absolute;
   top: 50%;
   right: 0;
@@ -1457,6 +1534,7 @@ dialog.modal::backdrop {
   z-index: 1;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 1px;
   min-width: 1.6rem;
   height: 1.6rem;
@@ -1468,26 +1546,43 @@ dialog.modal::backdrop {
   font-size: var(--oe-font-size-xs);
   font-weight: var(--oe-font-weight-semibold);
   font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  justify-content: center;
 }
-.graph-card__toggle:hover {
-  background-color: color-mix(in srgb, var(--graph-accent) 15%, var(--oe-color-surface-raised));
-}
-.graph-card__toggle:focus-visible {
-  outline: 2px solid var(--oe-color-focus);
-  outline-offset: 2px;
-}
-.graph-card__toggle svg.lucide {
+.graph-card__more svg.lucide {
   width: 0.95em;
   height: 0.95em;
+}
+
+/* The window of a card (space bar): its content in full and its actions. */
+.graph-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oe-space-3);
+}
+.graph-details .graph-card__summary {
+  margin: 0;
+  -webkit-line-clamp: unset;
+  font-size: var(--oe-font-size-sm);
+}
+.graph-details .graph-card__description,
+.graph-details .graph-card__text {
+  max-height: none;
+  overflow: visible;
+}
+.graph-details .graph-card__description .prose,
+.graph-details .graph-card__text .prose,
+.graph-details .graph-card__text p {
+  font-size: var(--oe-font-size-md);
+}
+.graph-details .graph-card__actions {
+  padding-top: var(--oe-space-3);
+  border-top: var(--oe-border-width) solid var(--oe-color-divider);
 }
 
 @media (max-width: 900px) {
   .graph-screen__head {
     padding: var(--oe-space-2) var(--oe-space-4);
   }
-  .graph-legend {
+  .graph-screen__meta {
     display: none;
   }
 }

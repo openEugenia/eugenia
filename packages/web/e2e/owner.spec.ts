@@ -41,7 +41,7 @@ test.describe("owner", () => {
     await expect(page.locator(".app-bar")).not.toContainText("Read-only");
   });
 
-  test("works from the unified graph alone: unfold, select, act on a card", async ({ page }) => {
+  test("works from the unified graph alone: select, open a card, act on it", async ({ page }) => {
     const repos = await demoRepos();
     await openOwner(page, repos);
     const graph = page.locator(".graph-canvas");
@@ -49,8 +49,26 @@ test.describe("owner", () => {
       graph
         .locator(".react-flow__node")
         .filter({ has: page.locator(".graph-card__title", { hasText: title }) });
-    // The focus is selected: its content and its actions.
-    await expect(graph.getByRole("group", { name: "Actions on Demo wiki" })).toBeVisible();
+    /** Clicks a card, the whole graph shown first (the active card is shown at 100%). */
+    const pick = async (title: string | RegExp) => {
+      await page.getByRole("button", { name: "Show everything" }).click();
+      await card(title).click();
+    };
+    /** Opens the window of the active card, with all its actions (from its button). */
+    const open = async (title: string | RegExp) => {
+      await card(title)
+        .getByRole("button", { name: /^All the actions on / })
+        .click();
+      return page.getByRole("dialog");
+    };
+    // The focus is selected: its content, but no action — they are all in its window.
+    await expect(card(/^Demo wiki$/).locator(".graph-card__description")).toBeVisible();
+    await expect(graph.getByRole("group", { name: "Actions on Demo wiki" })).toHaveCount(0);
+    let details = await open(/^Demo wiki$/);
+    await expect(details.getByRole("group", { name: "Actions on Demo wiki" })).toBeVisible();
+    await expect(details.getByRole("link", { name: "Library", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(details).toBeHidden();
     // Only the links of the tree are drawn.
     await expect(graph.locator(".react-flow__edge")).toHaveCount(
       await graph
@@ -58,41 +76,60 @@ test.describe("owner", () => {
         .count()
         .then((n) => n - 1),
     );
-    await graph.getByRole("button", { name: /^Unfold Religion and beliefs/ }).click();
-    await card(/^Lilith$/).click();
+    // A card selected shows its children.
+    await pick(/^Religion and beliefs$/);
+    await pick(/^Lilith$/);
     await expect(card(/^Lilith$/).locator(".knowledge")).toContainText(
       "female demon of Jewish tradition",
     );
-    await expect(
-      card(/^Lilith$/).getByRole("link", { name: "Open the page", exact: true }),
-    ).toBeVisible();
-    // Unfolded branches are remembered.
+    // A double click opens a card too; its window has what its page offers.
+    await card(/^Lilith$/).dblclick();
+    details = page.getByRole("dialog", { name: "Lilith" });
+    await expect(details.getByRole("link", { name: "Open the page", exact: true })).toBeVisible();
+    await expect(details.getByRole("link", { name: "Quick note" })).toBeVisible();
+    await expect(details.getByText("Embedding vector")).toBeVisible();
+    await page.keyboard.press("Escape");
+    // Coming back to the graph: the active card is the one left.
     await page.reload();
-    await expect(graph.getByRole("button", { name: /^Fold Religion and beliefs/ })).toBeVisible();
+    await expect(
+      graph.locator(".react-flow__node:has(.graph-card.is-selected) .graph-card__title"),
+    ).toHaveText("Lilith");
 
-    // A source unfolds into the parts of its index; a part proposes its knowledge, added in
-    // one click to the category of the source.
+    // A source shows the parts of its index; a part proposes its knowledge, added in one click
+    // to the category of the source.
     await page.goto("?repo=alice/eugenia-wiki#/graph?root=01M6BSZRC0GMZD0N3KYADANR5K");
     await expect(page.getByRole("heading", { name: "Astronomy", level: 1 })).toBeVisible();
-    await graph.getByRole("button", { name: /^Unfold Wikipedia: Black Moon Lilith/ }).click();
-    await card("Mean and true Black Moon").click();
-    await card("Mean and true Black Moon")
-      .getByRole("button", { name: "Add it to my wiki" })
-      .click();
+    await pick("Wikipedia: Black Moon Lilith");
+    await pick("Mean and true Black Moon");
+    await expect(card("Mean and true Black Moon").getByRole("button")).toHaveCount(1);
+    details = await open("Mean and true Black Moon");
+    await details.getByRole("button", { name: "Add it to my wiki" }).click();
     await expect(page.getByText("1 knowledge item added to your wiki.")).toBeVisible();
     expect(repos.privateRepo.log()[0]).toBe(
       'Knowledge "Difference between mean and true Black Moon", from "Wikipedia: Black Moon Lilith"',
     );
+    await page.keyboard.press("Escape");
+    await pick(/^Astronomy$/);
     await expect(card("Difference between mean and true Black Moon")).toBeVisible();
 
     // Dialogs open from the cards; the graph stays.
-    await page.getByRole("button", { name: "Show everything" }).click();
-    await card(/^Black Moon$/).click();
-    await card(/^Black Moon$/)
-      .getByRole("button", { name: "Move" })
-      .click();
+    await pick(/^Black Moon$/);
+    details = await open(/^Black Moon$/);
+    await details.getByRole("button", { name: "Move" }).click();
     await expect(page.getByRole("dialog")).toContainText('Move "Black Moon" under');
     await page.keyboard.press("Escape");
+
+    // The menu: everything else the app does, from the graph.
+    await page.getByRole("button", { name: "Menu" }).click();
+    const menu = page.getByRole("dialog", { name: "Menu" });
+    for (const name of ["Library", "Discussions", "Dashboard", "Settings", "Quick note"]) {
+      await expect(menu.getByRole("link", { name, exact: true })).toBeVisible();
+    }
+    await menu.getByRole("searchbox", { name: "Search the wiki" }).fill("Lilith");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/#\/search\?q=Lilith/);
+    await page.goBack();
+    await expect(page.getByRole("heading", { name: "Astronomy", level: 1 })).toBeVisible();
 
     // The side tree is optional, and stays hidden once hidden.
     await page.getByRole("button", { name: "Hide the side tree" }).click();
@@ -102,6 +139,159 @@ test.describe("owner", () => {
     await expect(sidebar(page)).toBeHidden();
     await page.getByRole("button", { name: "Show the side tree" }).click();
     await expect(sidebar(page)).toBeVisible();
+  });
+
+  test("moves through the graph with the keyboard, the active card centered at its real size", async ({
+    page,
+  }) => {
+    const repos = await demoRepos();
+    await openOwner(page, repos);
+    const graph = page.locator(".graph-canvas");
+    const card = (title: RegExp) =>
+      graph
+        .locator(".react-flow__node")
+        .filter({ has: page.locator(".graph-card__title", { hasText: title }) });
+    const root = card(/^Demo wiki$/);
+    const religion = card(/^Religion and beliefs$/);
+    const active = graph.locator(".react-flow__node:has(.graph-card.is-selected)");
+    const title = active.locator(".graph-card__title");
+    const activeTitle = () => title.textContent();
+    const middle = async (node: ReturnType<typeof card>) => {
+      const box = (await node.boundingBox())!;
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    /** Vertical spread of the centers of these cards (0: on one horizontal line). */
+    const spread = async (...nodes: ReturnType<typeof card>[]) => {
+      const ys = await Promise.all(nodes.map(async (n) => (await middle(n)).y));
+      return Math.max(...ys) - Math.min(...ys);
+    };
+    /** Distance from the center of the active card to the center of the graph. */
+    const offCenter = async () => {
+      const box = (await graph.boundingBox())!;
+      const at = await middle(active);
+      return Math.hypot(at.x - (box.x + box.width / 2), at.y - (box.y + box.height / 2));
+    };
+    /** Size shown over real size of the active card (1: 100%). */
+    const scale = () =>
+      active.evaluate((el) => el.getBoundingClientRect().width / (el as HTMLElement).offsetWidth);
+    const centered = async () => {
+      await expect.poll(offCenter).toBeLessThan(2);
+      await expect.poll(scale).toBeCloseTo(1, 2);
+    };
+
+    await expect(title).toHaveText("Demo wiki");
+    await centered();
+    // Right: into the children; down and up: between them; left: back to the parent.
+    await page.keyboard.press("ArrowRight");
+    await expect(title).not.toHaveText("Demo wiki");
+    const first = (await activeTitle())!;
+    await page.keyboard.press("ArrowDown");
+    await expect(title).not.toHaveText(first);
+    await centered();
+    await expect.poll(() => spread(root, active)).toBeLessThan(1.5);
+    await page.keyboard.press("ArrowUp");
+    await expect(title).toHaveText(first);
+    await page.keyboard.press("ArrowLeft");
+    await expect(title).toHaveText("Demo wiki");
+    // The child last visited comes back first.
+    await page.keyboard.press("ArrowRight");
+    await expect(title).toHaveText(first);
+
+    /** Down, then up, through the siblings of the active card until this one. */
+    const reach = async (name: string) => {
+      for (let i = 0; i < 8 && (await activeTitle()) !== name; i++)
+        await page.keyboard.press("ArrowDown");
+      for (let i = 0; i < 8 && (await activeTitle()) !== name; i++)
+        await page.keyboard.press("ArrowUp");
+      await expect(title).toHaveText(name);
+    };
+    await reach("Religion and beliefs");
+    // Only the branch, the siblings of the active card and its children are shown.
+    await expect(card(/^Science$/)).toHaveCount(1);
+    await expect(card(/^Astronomy$/)).toHaveCount(0);
+    await page.keyboard.press("ArrowRight");
+    await expect(title).not.toHaveText("Religion and beliefs");
+    await expect(card(/^Science$/)).toHaveCount(0);
+    // From the root down to the active card: one straight line, drawn stronger.
+    await expect.poll(() => spread(root, religion, active)).toBeLessThan(1.5);
+    await expect(graph.locator(".graph-edge.is-branch")).toHaveCount(2);
+    await centered();
+
+    // Space: the active card in a window, with its actions.
+    const name = (await activeTitle())!;
+    await page.keyboard.press("Space");
+    const details = page.getByRole("dialog", { name });
+    await expect(details).toBeVisible();
+    await expect(details.getByRole("link", { name: "Open the page", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(details).toBeHidden();
+    // M: the menu of the wiki, its search field first.
+    await page.keyboard.press("m");
+    const menu = page.getByRole("dialog", { name: "Menu" });
+    await expect(menu.getByRole("searchbox", { name: "Search the wiki" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await page.keyboard.press("ArrowLeft");
+    await expect(title).toHaveText("Religion and beliefs");
+
+    // A card clicked becomes the active one, centered too.
+    await page.getByRole("button", { name: "Show everything" }).click();
+    const science = card(/^Science$/);
+    await science.click();
+    await expect(title).toHaveText("Science");
+    await centered();
+    await expect.poll(() => spread(root, science)).toBeLessThan(1.5);
+    await reach("Religion and beliefs");
+    await page.keyboard.press("ArrowRight");
+    await expect(title).not.toHaveText("Religion and beliefs");
+
+    // Concentric layout: the root in the middle, each level on a circle, the branch on a ray.
+    await page.getByRole("button", { name: "Concentric" }).click();
+    await expect(page.getByRole("button", { name: "Concentric" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect.poll(() => graph.locator(".graph-rings circle").count()).toBeGreaterThan(1);
+    /** Spread of the distances from the center of the root to these cards (0: on one circle). */
+    const roundness = async (...titles: RegExp[]) => {
+      const center = await middle(root);
+      const distances = await Promise.all(
+        titles.map(async (t) => {
+          const at = await middle(card(t));
+          return Math.hypot(at.x - center.x, at.y - center.y);
+        }),
+      );
+      return Math.max(...distances) - Math.min(...distances);
+    };
+    // (The cards move to their place, then stay.)
+    await expect
+      .poll(() =>
+        roundness(
+          /^Lilith$/,
+          /^Lilith, Adam's first wife$/,
+          /^Article on Lilith$/,
+          /^Wikipedia: Lilith$/,
+        ),
+      )
+      .toBeLessThan(1.5);
+    await expect.poll(() => spread(root, religion, active)).toBeLessThan(1.5);
+    await centered();
+    const center = await middle(root);
+    expect((await middle(religion)).x).toBeGreaterThan(center.x);
+    expect((await middle(active)).x).toBeGreaterThan((await middle(religion)).x);
+    // The keys work the same way there.
+    await page.keyboard.press("ArrowLeft");
+    await expect(title).toHaveText("Religion and beliefs");
+    await page.keyboard.press("ArrowDown");
+    await expect(title).not.toHaveText("Religion and beliefs");
+    await expect.poll(() => spread(root, active)).toBeLessThan(1.5);
+    await centered();
+    // The layout is remembered.
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Concentric" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   });
 
   test("switches from the public repository to the private one", async ({ page }) => {
