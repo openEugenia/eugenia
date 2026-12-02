@@ -17,11 +17,16 @@ import {
   discussionGraphId,
   focusGraph,
   graphPath,
+  layoutTalk,
   layoutTree,
+  messageGraphId,
   pageRoute,
+  readMessageGraphId,
+  talkGraph,
   recordTrail,
   sectionGraphId,
 } from "../src/lib/graph.ts";
+import type { ThreadMessage } from "@openeugenia/core";
 import type { Derived } from "../src/lib/workspace.ts";
 
 const DEMO = join(import.meta.dirname, "..", "..", "..", "examples", "demo-wiki");
@@ -420,5 +425,104 @@ describe("branch of the active item", () => {
         expect(at).toEqual([...at].sort((p, q) => p - q));
       }
     }
+  });
+});
+
+describe("discussion mode", () => {
+  // A page, two conversations: "a" (q → r1, r2; r1 → q2 → r3) and "b" (n).
+  const at = (
+    id: string,
+    parent: string | null,
+    role: "user" | "eugenia" = "user",
+  ): ThreadMessage => ({
+    id,
+    parent,
+    role,
+    timestamp: "2026-11-20T09:00:00Z",
+    content: `Message ${id}`,
+  });
+  const threads = new Map<string, ThreadMessage[]>([
+    [
+      "discussions/a/index.md",
+      [
+        at("q", null),
+        at("r1", "q", "eugenia"),
+        at("r2", "q", "eugenia"),
+        at("q2", "r1"),
+        at("r3", "q2", "eugenia"),
+      ],
+    ],
+    ["discussions/b/index.md", [at("n", null)]],
+  ]);
+  const entry = (path: string) => ({
+    path,
+    meta: { id: path, kind: "discussion" as const, title: path, about: "P", messages: 1 },
+  });
+  const derived = {
+    tree: { rootId: "R", nodes: new Map() },
+    // From the newest to the oldest.
+    discussions: [entry("discussions/b/index.md"), entry("discussions/a/index.md")],
+    discussionsByNode: new Map([
+      ["P", [entry("discussions/b/index.md"), entry("discussions/a/index.md")]],
+    ]),
+    threads,
+  } as unknown as Derived;
+  const id = (path: string, m: string) => messageGraphId(`discussions/${path}/index.md`, m);
+
+  it("names a message in the graph by its conversation and itself", () => {
+    expect(readMessageGraphId(id("a", "q2"))).toEqual({
+      conversation: "discussions/a/index.md",
+      message: "q2",
+    });
+    expect(readMessageGraphId("01ABC")).toBeNull();
+  });
+
+  it("hangs the conversations under the page, each reply under the message it answers", () => {
+    const view = talkGraph(derived, "P", undefined, new Map());
+    // From the page: its conversations, the newest one followed down.
+    expect(view.activeId).toBe("P");
+    expect(view.items.filter((i) => i.parentId === "P").map((i) => i.id)).toEqual([
+      id("a", "q"),
+      id("b", "n"),
+    ]);
+    expect(view.line).toEqual(["P", id("b", "n")]);
+    // A message: its branch, the other answers to its message, its answers, and below it the
+    // conversation followed down (the newest answers).
+    const deep = talkGraph(derived, "P", id("a", "r1"), new Map());
+    expect(deep.branch).toEqual(["P", id("a", "q"), id("a", "r1")]);
+    expect(deep.line).toEqual(["P", id("a", "q"), id("a", "r1"), id("a", "q2"), id("a", "r3")]);
+    // (Not the other conversations: they are siblings of a message above the active one.)
+    expect(new Set(deep.items.map((i) => i.id))).toEqual(
+      new Set([id("a", "q"), id("a", "r1"), id("a", "r2"), id("a", "q2"), id("a", "r3")]),
+    );
+    expect(deep.items.find((i) => i.id === id("a", "q2"))!.depth).toBe(3);
+    // Eugenia's answer being written: under the message it answers, followed down.
+    const draft = { ...at("answering", "r3", "eugenia"), content: "Writ" };
+    const writing = talkGraph(derived, "P", id("a", "r3"), new Map(), {
+      conversation: "discussions/a/index.md",
+      kind: "discussion",
+      data: draft,
+      pending: true,
+    });
+    expect(writing.line.at(-1)).toBe(id("a", "answering"));
+    expect(writing.items.find((i) => i.id === id("a", "answering"))!.message!.pending).toBe(true);
+  });
+
+  it("lays the messages out from top to bottom, the line straight down, the other answers beside", () => {
+    const view = talkGraph(derived, "P", id("a", "r1"), new Map());
+    const size = (key: string) =>
+      key === "P" ? { width: 352, height: 120 } : { width: 320, height: 100 };
+    const placed = layoutTalk("P", view.items, size, { line: view.line });
+    // The page at the top, the middle of its top edge at (0, 0).
+    expect(placed.get("P")).toEqual({ x: -176, y: 0 });
+    const middle = (key: string) => placed.get(key)!.x + size(key).width / 2;
+    for (const key of view.line) expect(middle(key)).toBe(0);
+    // Each row below the previous one.
+    const rows = view.line.map((key) => placed.get(key)!.y);
+    expect(rows).toEqual([...rows].sort((a, b) => a - b));
+    expect(new Set(rows).size).toBe(rows.length);
+    // The other answer to the question, beside the one on the line, on the same row.
+    expect(placed.get(id("a", "r2"))!.y).toBe(placed.get(id("a", "r1"))!.y);
+    expect(placed.get(id("a", "r2"))!.x).toBeGreaterThan(placed.get(id("a", "r1"))!.x);
   });
 });

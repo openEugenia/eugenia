@@ -20,7 +20,8 @@ export function useQuizAnswers(cardId: string): QuizEvent[] {
   );
 }
 
-function scoreTone(score: number): string {
+/** The tone of the badge of a score: known, partly known, to review. */
+export function scoreTone(score: number): string {
   if (score >= 0.8) return "oe-badge--success";
   if (score >= 0.5) return "oe-badge--warning";
   return "oe-badge--danger";

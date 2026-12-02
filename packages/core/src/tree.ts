@@ -107,8 +107,13 @@ export interface WikiTree {
   nodes: Map<string, WikiNode>;
   /** Folder → page. */
   byPath: Map<string, WikiNode>;
-  /** Discussion files, from newest to oldest (timestamped name). */
+  /**
+   * Discussions, from newest to oldest (timestamped name): a file of the discussions folder (its
+   * messages in it), or the index of a conversation folder (its messages beside it).
+   */
   discussions: RepoFile[];
+  /** The message files of each conversation, by the path of its index (§5.6). */
+  messages: Map<string, RepoFile[]>;
   /** Embedding of each discussion (`<discussions>/_embeddings/<name>.json`), by discussion path. */
   discussionEmbeddings: Map<string, RepoFile>;
   problems: Problem[];
@@ -182,11 +187,47 @@ export function isContentPath(config: WikiConfig, path: string): boolean {
   return spaceOf(config, path) !== null || isUnder(config.discussions, path);
 }
 
-/** True if `path` is a discussion file. */
+/**
+ * True if `path` is a discussion: a file of the discussions folder (`<discussions>/<name>.md`, its
+ * messages in it), or the index of a conversation (`<discussions>/<name>/index.md`, one file per
+ * message beside it, §5.6).
+ */
 export function isDiscussionPath(config: WikiConfig, path: string): boolean {
+  if (!path.endsWith(".md")) return false;
+  const dir = dirname(path);
+  if (dir === config.discussions) return !isReservedName(basename(path));
   return (
-    dirname(path) === config.discussions && path.endsWith(".md") && !isReservedName(basename(path))
+    basename(path) === "index.md" &&
+    dirname(dir) === config.discussions &&
+    !isReservedName(basename(dir))
   );
+}
+
+/** True if `path` is a message of a conversation (`<discussions>/<name>/<message>.md`). */
+export function isMessagePath(config: WikiConfig, path: string): boolean {
+  const dir = dirname(path);
+  return (
+    path.endsWith(".md") &&
+    basename(path) !== "index.md" &&
+    dirname(dir) === config.discussions &&
+    !isReservedName(basename(dir)) &&
+    !isReservedName(basename(path))
+  );
+}
+
+/** The conversation of a message: the index of its folder. */
+export function conversationOf(path: string): string {
+  return joinPath(dirname(path), "index.md");
+}
+
+/** True if a discussion is a conversation (a folder, one file per message). */
+export function isConversationPath(path: string): boolean {
+  return basename(path) === "index.md";
+}
+
+/** Name of a discussion: its file without `.md`, or its folder (embeddings, new names). */
+export function discussionName(path: string): string {
+  return isConversationPath(path) ? basename(dirname(path)) : basename(path).replace(/\.md$/, "");
 }
 
 /** Effective type of a page given its space and frontmatter. */
@@ -377,16 +418,21 @@ export function buildTree(input: TreeInput): WikiTree {
 
   // 4. Related files: descriptions, embeddings, indexes, attachments; discussions.
   const discussions: RepoFile[] = [];
-  const discussionEmbeddings = new Map<string, RepoFile>();
+  const messages = new Map<string, RepoFile[]>();
+  const embeddingsByName = new Map<string, RepoFile>();
   const embeddingsDir = joinPath(config.discussions, DISCUSSION_EMBEDDINGS_DIR);
   for (const file of all) {
     if (isDiscussionPath(config, file.path)) {
       discussions.push(file);
       continue;
     }
+    if (isMessagePath(config, file.path)) {
+      const conversation = conversationOf(file.path);
+      messages.set(conversation, [...(messages.get(conversation) ?? []), file]);
+      continue;
+    }
     if (dirname(file.path) === embeddingsDir && file.path.endsWith(".json")) {
-      const name = basename(file.path).slice(0, -".json".length);
-      discussionEmbeddings.set(joinPath(config.discussions, `${name}.md`), file);
+      embeddingsByName.set(basename(file.path).slice(0, -".json".length), file);
       continue;
     }
     const dir = dirname(file.path);
@@ -430,6 +476,12 @@ export function buildTree(input: TreeInput): WikiTree {
     byPath.get(d)?.attachments.push(file);
   }
   discussions.sort((a, b) => b.path.localeCompare(a.path));
+  const discussionEmbeddings = new Map<string, RepoFile>();
+  for (const file of discussions) {
+    const embedding = embeddingsByName.get(discussionName(file.path));
+    if (embedding) discussionEmbeddings.set(file.path, embedding);
+  }
+  for (const list of messages.values()) list.sort((a, b) => a.path.localeCompare(b.path));
 
   // 5. Child order, depth, effective visibility (§6.2) and structure.
   const visit = (node: WikiNode, parent: WikiNode | undefined, depth: number): void => {
@@ -490,6 +542,7 @@ export function buildTree(input: TreeInput): WikiTree {
     nodes,
     byPath,
     discussions,
+    messages,
     discussionEmbeddings,
     problems,
   };

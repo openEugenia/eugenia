@@ -4,6 +4,8 @@ import { reminders } from "@openeugenia/core";
 import { AppShell } from "./components/AppShell.tsx";
 import { ErrorBox, Loading } from "./components/common.tsx";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
+import { useDiscussionAutosave } from "./lib/conversation.ts";
+import { useCanEdit } from "./lib/hooks.ts";
 import { DialogHost, Toasts } from "./components/Modal.tsx";
 import { href, openRepo, routeNodeId, useRepoParam, useRoute } from "./lib/router.ts";
 import { repoKey, repoLabel } from "./lib/repo.ts";
@@ -34,6 +36,8 @@ export function App() {
   const derived = useWiki((s) => s.derived);
   const workspace = useWiki((s) => s.workspace);
   useTheme();
+  // The discussions (messages, notes, quiz answers) are saved together, every minute.
+  useDiscussionAutosave(useCanEdit());
 
   useEffect(() => {
     void useSettings.getState().load();

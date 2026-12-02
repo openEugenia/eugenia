@@ -107,6 +107,9 @@ export function discussionViewKey(route: { path?: string; about?: string; kind?:
   return `discussion-new-${route.about ?? ""}-${route.kind ?? ""}`;
 }
 
-export function adoptDiscussionPath(path: string, from: { about?: string; kind?: string }): void {
+export function adoptDiscussionPath(
+  path: string,
+  from: { path?: string; about?: string; kind?: string },
+): void {
   adopted.set(path, discussionViewKey(from));
 }

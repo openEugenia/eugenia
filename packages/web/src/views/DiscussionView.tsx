@@ -1,29 +1,24 @@
 /**
  * Personal discussion with Eugenia (§8.4): free discussion (from a page or not), quick note
  * (Eugenia immediately answers with candidate knowledge and source leads), saved question or
- * quiz (read-only). Streamed answer, summary of the exchange, knowledge extraction, saving in the
- * discussions folder.
+ * quiz (read-only). Streamed answer, summary of the exchange, knowledge extraction. A
+ * conversation is a tree of messages, one file each (§5.6): the window shows one branch — the
+ * latest, or the one chosen — and goes on from its last message; the discussion mode of the graph
+ * shows them all. The messages are saved with the other discussions, every minute, and when the
+ * user finishes.
  */
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, FileText, GraduationCap, Highlighter, Send, Square } from "lucide-react";
 import {
-  discussionEntries,
-  librarySources,
-  newDiscussionDocument,
-  newDiscussionPath,
-  parseDiscussion,
-  parsePage,
-  writeDiscussion,
+  branchOf,
+  latestOf,
+  newMessage,
+  readDiscussion,
+  threadOf,
   type DiscussionDocument,
   type DiscussionKind,
 } from "@openeugenia/core";
-import {
-  gatherKnowledge,
-  isAbortError,
-  streamDiscussion,
-  summarizeDiscussion,
-  type KnowledgeExcerpt,
-} from "@openeugenia/ai";
+import { isAbortError, summarizeDiscussion } from "@openeugenia/ai";
 import {
   Breadcrumb,
   DiscussionKindIcon,
@@ -36,14 +31,15 @@ import {
 import { Markdown } from "../components/Markdown.tsx";
 import { taskContext } from "../lib/ai.ts";
 import {
-  adoptDiscussionPath,
-  elementLink,
-  pathTitles,
-  portableLinks,
-  relatedPages,
-} from "../lib/discussions.ts";
-import { hierarchyNavigator, semanticCandidates } from "../lib/retrieval.ts";
+  answer,
+  newConversation,
+  saveDiscussions,
+  saveMessages,
+  type Reply,
+} from "../lib/conversation.ts";
+import { adoptDiscussionPath, elementLink } from "../lib/discussions.ts";
 import { formatDateTime } from "../lib/format.ts";
+import { peekHandoff, takeHandoff } from "../lib/handoff.ts";
 import { useCanEdit, useDerived, useReveal, useText } from "../lib/hooks.ts";
 import { href, navigate } from "../lib/router.ts";
 import { errorMessage, toast } from "../store/ui.ts";
@@ -83,37 +79,64 @@ export function DiscussionView({
 }) {
   const derived = useDerived();
   const editable = useCanEdit();
-  const existing = useText(path);
   const [doc, setDoc] = useState<DiscussionDocument | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const kind: DiscussionKind =
     doc?.fields.kind ?? (path ? "discussion" : (newKind ?? "discussion"));
   const aboutId = doc ? (doc.fields.about ?? doc.fields.scope_node) : about;
   const node = aboutId ? derived.tree.nodes.get(aboutId) : undefined;
   const page = useText(node && !node.virtual ? node.indexPath : undefined);
   const [filePath, setFilePath] = useState<string | undefined>(path);
+  // The message the discussion goes on from (its branch is shown): the latest, unless chosen.
+  const [leaf, setLeaf] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [busy, setBusy] = useState(false);
   const abort = useRef<AbortController | null>(null);
-  const dirty = useRef(false);
   const latest = useReveal<HTMLDivElement>();
-  const live = useRef<{ filePath: string | undefined; title: string }>({ filePath, title: "" });
-  live.current = { filePath, title: doc?.fields.title ?? "" };
 
+  // An existing discussion, read whole (a conversation: its index and its message files).
   useEffect(() => {
-    if (path && existing.data !== undefined && !doc) setDoc(parseDiscussion(existing.data));
-  }, [path, existing.data, doc]);
+    const workspace = useWiki.getState().workspace;
+    if (!path || doc || !workspace) return;
+    let cancelled = false;
+    readDiscussion(workspace, path).then(
+      (read) => {
+        if (!cancelled) setDoc(read);
+      },
+      (error: unknown) => {
+        if (!cancelled) setLoadError(errorMessage(error));
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [path, doc]);
 
-  // When leaving the discussion, the exchange is committed.
-  useEffect(
-    () => () => {
-      abort.current?.abort();
-      const { filePath: p, title } = live.current;
-      if (p && dirty.current) void useWiki.getState().commit(`Discussion — ${title}`, [p]);
-    },
-    [],
+  // Opened from the input of a card of the graph: its message is sent at once, once the
+  // discussion (or the page it is about) is read.
+  const [handoff] = useState(() =>
+    peekHandoff({
+      name: "discussion",
+      ...(path ? { path } : {}),
+      ...(about ? { about } : {}),
+      ...(newKind ? { kind: newKind } : {}),
+    }),
   );
+  const sendNow = useRef<((text: string) => void) | null>(null);
+  const ready = (!path || doc !== null) && !page.loading;
+  useEffect(() => {
+    const message = handoff?.message;
+    if (!message || !ready) return;
+    const timer = setTimeout(() => {
+      if (takeHandoff(handoff)) sendNow.current?.(message);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [handoff, ready]);
+
+  // Leaving the discussion stops Eugenia; its messages are saved with the other discussions.
+  useEffect(() => () => abort.current?.abort(), []);
 
   if (about && !node && !path)
     return (
@@ -121,13 +144,13 @@ export function DiscussionView({
         <ErrorBox title="Page not found">This page does not exist.</ErrorBox>
       </div>
     );
-  if (path && existing.loading) return <Loading message="Loading the discussion…" />;
-  if (path && existing.error)
+  if (path && loadError)
     return (
       <div className="page">
-        <ErrorBox title="Discussion not found">{existing.error}</ErrorBox>
+        <ErrorBox title="Discussion not found">{loadError}</ErrorBox>
       </div>
     );
+  if (path && !doc) return <Loading message="Loading the discussion…" />;
   if (!editable && !path)
     return (
       <div className="page">
@@ -139,132 +162,65 @@ export function DiscussionView({
   // A quiz is a review trace: it can be read again, not continued.
   const readOnly = !editable || kind === "quiz";
 
-  // A discussion is personal and private: its content always counts as private.
-  const involvesPrivate = true;
-  // Eugenia's last answer: the one being streamed, otherwise the last saved one.
-  const lastReply =
-    streaming === null ? (doc?.messages.findLastIndex((m) => m.role === "eugenia") ?? -1) : -1;
+  // The messages as a tree; the branch shown, down to the message the discussion goes on from.
+  const thread = doc ? threadOf(doc) : [];
+  const last = (leaf ? thread.find((m) => m.id === leaf) : undefined) ?? latestOf(thread);
+  const shown = last ? branchOf(thread, last.id) : [];
+  const ends = thread.filter((m) => !thread.some((c) => c.parent === m.id));
+  // Eugenia's last answer: the one being streamed, otherwise the last one shown.
+  const lastReply = streaming === null ? shown.findLastIndex((m) => m.role === "eugenia") : -1;
 
-  const persist = async (next: DiscussionDocument, target: string): Promise<void> => {
-    const tree = useWiki.getState().derived?.tree ?? derived.tree;
-    const stored: DiscussionDocument = {
-      ...next,
-      messages: next.messages.map((m) => ({
-        ...m,
-        content: portableLinks(
-          m.content,
-          target,
-          tree,
-          useWiki.getState().derived?.discussionById ?? derived.discussionById,
-        ),
-      })),
-    };
-    await useWiki
-      .getState()
-      .stage([writeDiscussion(target, stored)], `Discussion — ${next.fields.title}`);
-    dirty.current = true;
+  /** The discussion under its path, once saved (a new one, or one converted to a folder). */
+  const adopt = (target: string): void => {
+    if (target === filePath) return;
+    adoptDiscussionPath(
+      target,
+      filePath
+        ? { path: filePath }
+        : { ...(about ? { about } : {}), ...(newKind ? { kind: newKind } : {}) },
+    );
+    setFilePath(target);
+    navigate({ name: "discussion", path: target }, { replace: true });
   };
 
-  const send = async (): Promise<void> => {
-    const text = input.trim();
+  const send = async (typed?: string): Promise<void> => {
+    const text = (typed ?? input).trim();
     if (!text || busy) return;
-    const workspace = useWiki.getState().workspace;
-    if (!workspace) return;
-    let current = doc;
-    let target = filePath;
-    if (!current || !target) {
-      const firstLine =
-        text
-          .split("\n")[0]!
-          .replace(/[#*_>`]/g, "")
-          .trim() || text;
-      const title = firstLine.length > 70 ? `${firstLine.slice(0, 67)}…` : firstLine;
-      current = newDiscussionDocument({
-        title,
-        kind,
-        ...(node ? { about: node.id } : {}),
-      });
-      target = newDiscussionPath(workspace.config, title, discussionEntries(workspace));
-      setFilePath(target);
-      adoptDiscussionPath(target, {
-        ...(about ? { about } : {}),
-        ...(newKind ? { kind: newKind } : {}),
-      });
-      navigate({ name: "discussion", path: target }, { replace: true });
-    }
-    const withQuestion: DiscussionDocument = {
-      ...current,
-      fields: { ...current.fields, updated: now() },
-      messages: [...current.messages, { role: "user", timestamp: now(), content: text }],
-    };
-    setDoc(withQuestion);
+    const current = doc ?? newConversation(text, { ...(node ? { about: node.id } : {}), kind });
+    const question = newMessage("user", text, { parent: last?.id ?? null });
     setInput("");
     setBusy(true);
-    await persist(withQuestion, target);
+    let saved: { path: string; doc: DiscussionDocument };
+    try {
+      saved = await saveMessages({ path: filePath ?? null, doc: current }, [question]);
+    } catch (error) {
+      toast(errorMessage(error), "error");
+      setBusy(false);
+      return;
+    }
+    const asked = threadOf(saved.doc).at(-1)!;
+    setDoc(saved.doc);
+    setLeaf(asked.id);
+    adopt(saved.path);
     const controller = new AbortController();
     abort.current = controller;
-    let reply = "";
-    let knowledge: KnowledgeExcerpt[] = [];
+    let reply: Reply | null = null;
     try {
-      const context = await taskContext(involvesPrivate, controller.signal);
-      const body = page.data ? parsePage(page.data).body : "";
-      // Eugenia answers from the wiki only: first, what the wiki says about this message
-      // (elements closest in meaning, then a short descent into the tree).
-      setSearching(true);
-      latest.reveal();
-      const question = node ? `${text}\n\n(Discussion about "${node.title}")` : text;
-      try {
-        const candidates = await semanticCandidates(derived, true, question, derived.tree.rootId, {
-          limit: 8,
-          signal: controller.signal,
-        }).catch((error: unknown) => {
-          if (isAbortError(error)) throw error;
-          return [];
-        });
-        knowledge = await gatherKnowledge(context, {
-          question,
-          scopeId: derived.tree.rootId,
-          navigator: hierarchyNavigator(derived, true),
-          candidates: candidates.filter((c) => c.id !== node?.id),
-          autoRead: 4,
-          maxRounds: 2,
-        });
-      } catch (error) {
-        if (isAbortError(error)) throw error;
-        toast(`Searching the wiki failed: ${errorMessage(error)}`, "error");
-      } finally {
-        setSearching(false);
-      }
-      setStreaming("");
-      latest.reveal();
-      const sources = librarySources(derived.tree)
-        .slice(0, 60)
-        .map((n) =>
-          n.description
-            ? { id: n.id, title: n.title, description: n.description }
-            : { id: n.id, title: n.title },
-        );
-      for await (const chunk of streamDiscussion(context, {
+      reply = await answer({
+        derived,
+        node,
         kind,
-        ...(node
-          ? {
-              page: {
-                id: node.id,
-                title: node.title,
-                type: node.type,
-                path: pathTitles(derived.tree, node),
-                content: body,
-              },
-            }
-          : {}),
-        related: relatedPages(derived.tree, node, text),
-        sources,
-        knowledge,
-        history: withQuestion.messages.map((m) => ({ role: m.role, content: m.content })),
-      })) {
-        reply += chunk;
-        setStreaming(reply);
-      }
+        history: branchOf(threadOf(saved.doc), asked.id),
+        signal: controller.signal,
+        onSearching: (on) => {
+          setSearching(on);
+          if (on) latest.reveal();
+        },
+        onText: (t) => {
+          if (t.length === 0) latest.reveal();
+          setStreaming(t);
+        },
+      });
     } catch (error) {
       if (!isAbortError(error)) toast(errorMessage(error), "error");
     } finally {
@@ -272,45 +228,37 @@ export function DiscussionView({
       setBusy(false);
       abort.current = null;
     }
-    if (reply.trim()) {
-      const withReply: DiscussionDocument = {
-        ...withQuestion,
-        fields: { ...withQuestion.fields, updated: now() },
-        messages: [
-          ...withQuestion.messages,
-          {
-            role: "eugenia",
-            timestamp: now(),
-            content: reply.trim(),
-            // The elements of the wiki the answer is based on.
-            ...(knowledge.length > 0 ? { meta: { based_on: knowledge.map((k) => k.id) } } : {}),
-          },
-        ],
-      };
-      setDoc(withReply);
-      await persist(withReply, target);
+    if (reply?.text) {
+      const message = newMessage("eugenia", reply.text, {
+        parent: asked.id,
+        // The elements of the wiki the answer is based on.
+        ...(reply.basedOn.length > 0 ? { meta: { based_on: reply.basedOn } } : {}),
+      });
+      const after = await saveMessages(saved, [message]);
+      setDoc(after.doc);
+      setLeaf(threadOf(after.doc).at(-1)!.id);
     }
   };
+  sendNow.current = (text) => void send(text);
 
   const summarize = async (): Promise<void> => {
-    if (!doc || !filePath) return;
+    if (!doc || !filePath || !last) return;
     setBusy(true);
     try {
-      const context = await taskContext(involvesPrivate);
+      const context = await taskContext(true);
       const summary = await summarizeDiscussion(context, {
         title: doc.fields.title,
-        messages: doc.messages,
+        messages: shown,
       });
-      const next: DiscussionDocument = {
-        ...doc,
-        messages: [
-          ...doc.messages,
-          { role: "eugenia", timestamp: now(), content: summary, meta: { role: "summary" } },
-        ],
-      };
-      setDoc(next);
+      const message = newMessage("eugenia", summary, {
+        parent: last.id,
+        meta: { role: "summary" },
+      });
+      const after = await saveMessages({ path: filePath, doc }, [message]);
+      setDoc(after.doc);
+      setLeaf(threadOf(after.doc).at(-1)!.id);
+      adopt(after.path);
       latest.reveal();
-      await persist(next, filePath);
     } catch (error) {
       toast(errorMessage(error), "error");
     } finally {
@@ -319,12 +267,7 @@ export function DiscussionView({
   };
 
   const finish = async (): Promise<void> => {
-    if (filePath && dirty.current) {
-      await useWiki
-        .getState()
-        .commit(`Discussion — ${doc?.fields.title ?? node?.title ?? "note"}`, [filePath]);
-      dirty.current = false;
-    }
+    await saveDiscussions(`Discussion — ${doc?.fields.title ?? node?.title ?? "note"}`);
     navigate(node ? { name: "node", id: node.id } : { name: "discussions" });
   };
 
@@ -361,7 +304,7 @@ export function DiscussionView({
         {doc?.fields.created ? ` · started on ${formatDateTime(doc.fields.created)}` : ""}.
       </p>
       <div className="conversation section">
-        {(doc?.messages ?? []).length === 0 && !streaming && (
+        {shown.length === 0 && !streaming && (
           <InfoBox>
             {kind === "note"
               ? "Write down an idea, a fact you heard, something you are reading: Eugenia right away spots the atomic knowledge worth keeping, compares it with what your wiki already says and suggests sources of your library to back it."
@@ -370,9 +313,29 @@ export function DiscussionView({
                 : "Talk with Eugenia about your knowledge: she answers from your wiki only (knowledge, sources and their index, discussions), citing it, and tells you when your wiki does not hold the answer."}
           </InfoBox>
         )}
-        {doc?.messages.map((m, i) => (
+        {ends.length > 1 && (
+          <p className="muted small">
+            This conversation branches ({ends.length} branches): the one shown goes on from{" "}
+            <label>
+              <span className="sr-only">The branch shown</span>
+              <select
+                className="oe-select oe-select--sm"
+                value={last?.id ?? ""}
+                onChange={(e) => setLeaf(e.target.value)}
+              >
+                {ends.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.role === "eugenia" ? "Eugenia" : "You"}: {m.content.slice(0, 60)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            . The discussion mode of the graph shows them all.
+          </p>
+        )}
+        {shown.map((m, i) => (
           <div
-            key={i}
+            key={m.id}
             ref={i === lastReply ? latest.ref : undefined}
             className={`message message--${m.role}`}
           >

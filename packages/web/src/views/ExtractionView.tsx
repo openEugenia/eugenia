@@ -29,7 +29,8 @@ import {
   newCandidates,
   joinPath,
   markdownToText,
-  parseDiscussion,
+  readDiscussion,
+  type DiscussionDocument,
   parsePage,
   serializeKnowledgeBody,
   SOURCE_KINDS,
@@ -61,6 +62,7 @@ import { SourcesEditor } from "../components/SourcesEditor.tsx";
 import { taskContext } from "../lib/ai.ts";
 import { fileToBase64, safeFileName } from "../lib/files.ts";
 import { plural } from "../lib/format.ts";
+import { peekHandoff, takeHandoff } from "../lib/handoff.ts";
 import { useCanEdit, useDerived, useText } from "../lib/hooks.ts";
 import { pdfToText } from "../lib/pdf.ts";
 import { autoIndex, useSourceIndex } from "../lib/indexing.ts";
@@ -150,7 +152,22 @@ export function ExtractionView({
   const node = id ? derived.tree.nodes.get(id) : undefined;
   const isSourceNode = node?.type === "source" && !node.virtual;
   const nodeText = useText(isSourceNode ? node.indexPath : undefined);
-  const discussionText = useText(discussion);
+  // A discussion, read whole (a conversation: its index and its message files).
+  const [discussionDoc, setDiscussionDoc] = useState<DiscussionDocument | null>(null);
+  useEffect(() => {
+    const workspace = useWiki.getState().workspace;
+    if (!discussion || !workspace) return;
+    let cancelled = false;
+    readDiscussion(workspace, discussion).then(
+      (doc) => {
+        if (!cancelled) setDiscussionDoc(doc);
+      },
+      (error: unknown) => toast(errorMessage(error), "error"),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [discussion]);
   const discussionEntry = discussion
     ? derived.discussions.find((d) => d.path === discussion)
     : undefined;
@@ -158,8 +175,20 @@ export function ExtractionView({
   const [kind, setKind] = useState<Origin>(
     discussion ? "discussion" : isSourceNode ? "source" : "paste",
   );
+  // A text pasted into the input of a card of the graph: the text to extract.
+  const [handoff] = useState(() =>
+    peekHandoff({
+      name: "extract",
+      ...(id ? { id } : {}),
+      ...(discussion ? { discussion } : {}),
+      ...(fromIndex ? { index: fromIndex } : {}),
+    }),
+  );
+  useEffect(() => {
+    takeHandoff(handoff);
+  }, [handoff]);
   const [pasteTitle, setPasteTitle] = useState("");
-  const [pasteText, setPasteText] = useState("");
+  const [pasteText, setPasteText] = useState(handoff?.text ?? "");
   const [sourceKind, setSourceKind] = useState<SourceKind>("article");
   const [sourceUrl, setSourceUrl] = useState("");
   const [sourceAuthors, setSourceAuthors] = useState("");
@@ -271,8 +300,8 @@ export function ExtractionView({
         originId: node.id,
         isPublic: node.isPublic,
       };
-    } else if (kind === "discussion" && discussionText.data !== undefined) {
-      const doc = parseDiscussion(discussionText.data);
+    } else if (kind === "discussion" && discussionDoc) {
+      const doc = discussionDoc;
       next = {
         kind,
         title: doc.fields.title || "Discussion",

@@ -8,12 +8,20 @@
  *
  * This module has no React dependency: it builds the visible items and their positions.
  */
-import { hierarchyAncestors, type SourceIndexNode, type WikiNode } from "@openeugenia/core";
+import {
+  hierarchyAncestors,
+  markdownToText,
+  truncate,
+  type DiscussionKind,
+  type SourceIndexNode,
+  type ThreadMessage,
+  type WikiNode,
+} from "@openeugenia/core";
 import type { Route } from "./router.ts";
 import type { Derived, DiscussionEntry } from "./workspace.ts";
 
 export type GraphKind =
-  "category" | "knowledge" | "flashcard" | "source" | "section" | "discussion";
+  "category" | "knowledge" | "flashcard" | "source" | "section" | "discussion" | "message";
 
 export interface GraphItem {
   /** Page identifier, `<source id>#<path>` for a section, `discussion:<path>` for a discussion. */
@@ -34,6 +42,18 @@ export interface GraphItem {
   section?: SourceIndexNode;
   /** Discussion. */
   discussion?: DiscussionEntry;
+  /** Message of a conversation (discussion mode): its conversation, itself. */
+  message?: GraphMessage;
+}
+
+/** A message in the discussion mode of the graph. */
+export interface GraphMessage {
+  /** Path of its conversation. */
+  conversation: string;
+  kind: DiscussionKind;
+  data: ThreadMessage;
+  /** Eugenia's answer being written (not saved yet). */
+  pending?: boolean;
 }
 
 export interface GraphEdge {
@@ -50,10 +70,27 @@ export function sectionGraphId(sourceId: string, key: string): string {
   return `${sourceId}#${key}`;
 }
 
-/** The page of an element: its own page, the page of a part of an index, a discussion. */
+/** Identifier of a message in the graph: `message:<conversation path>#<message id>`. */
+export function messageGraphId(conversation: string, id: string): string {
+  return `message:${conversation}#${id}`;
+}
+
+/** The conversation and the message of a message of the graph; null for anything else. */
+export function readMessageGraphId(id: string): { conversation: string; message: string } | null {
+  if (!id.startsWith("message:")) return null;
+  const rest = id.slice("message:".length);
+  const hash = rest.lastIndexOf("#");
+  return hash > 0 ? { conversation: rest.slice(0, hash), message: rest.slice(hash + 1) } : null;
+}
+
+/**
+ * The page of an element: its own page, the page of a part of an index, a discussion (that of a
+ * message).
+ */
 export function pageRoute(
-  item: Pick<GraphItem, "id" | "node" | "source" | "section" | "discussion">,
+  item: Pick<GraphItem, "id" | "node" | "source" | "section" | "discussion" | "message">,
 ): Route {
+  if (item.message) return { name: "discussion", path: item.message.conversation };
   if (item.source && item.section)
     return { name: "node", id: item.source.id, section: item.section.key };
   if (item.discussion) return { name: "discussion", path: item.discussion.path };
@@ -215,6 +252,7 @@ export function buildGraph(
  */
 export function graphPath(derived: Derived, id: string): string[] | null {
   const { tree, hierarchy } = derived;
+  if (id.startsWith("message:")) return null;
   if (id.startsWith("discussion:")) {
     const path = id.slice("discussion:".length);
     const place = hierarchy.placeOf.get(path);
@@ -446,4 +484,146 @@ export function layoutTree(
     });
   }
   return positions;
+}
+
+/** The messages of the discussion mode around one page (see `talkGraph`). */
+export interface TalkGraph {
+  /** The messages shown (the page itself is not among them). */
+  items: GraphItem[];
+  edges: GraphEdge[];
+  /** From the page down to the active message (the page alone when it is the active one). */
+  branch: string[];
+  /** The branch, continued below the active message by the answers last visited (or newest). */
+  line: string[];
+  activeId: string;
+}
+
+/** The conversations of a page: those started from it (or about it); the root has the others. */
+export function conversationsOf(derived: Derived, nodeId: string): DiscussionEntry[] {
+  const own = derived.discussionsByNode.get(nodeId) ?? [];
+  const loose =
+    nodeId === derived.tree.rootId
+      ? derived.discussions.filter((d) => !d.meta.about && !d.meta.scope_node)
+      : [];
+  return [...own, ...loose].filter((d) => derived.threads.has(d.path));
+}
+
+/** The page a conversation is held under in the discussion mode. */
+export function conversationPage(derived: Derived, entry: DiscussionEntry): string {
+  const id = entry.meta.about ?? entry.meta.scope_node;
+  return id && derived.tree.nodes.has(id) ? id : derived.tree.rootId;
+}
+
+/**
+ * The discussion mode of the graph around a page: its conversations as one tree of messages
+ * under it — each conversation started by a message answering the page, each message answered
+ * by the messages that reply to it, from the oldest to the newest. Shown: the branch from the
+ * page down to the active message (`wanted`, else the page), the other answers to the message
+ * it answers, its own answers, and below it the conversation followed down through the answers
+ * last visited (`trail`), else the newest ones. `pending`: Eugenia's answer being written.
+ */
+export function talkGraph(
+  derived: Derived,
+  nodeId: string,
+  wanted: string | undefined,
+  trail: ReadonlyMap<string, string>,
+  pending: GraphMessage | null = null,
+): TalkGraph {
+  const all: GraphItem[] = [];
+  const conversations = conversationsOf(derived, nodeId).slice().reverse();
+  for (const entry of conversations) {
+    const thread = derived.threads.get(entry.path)!;
+    const messages = pending?.conversation === entry.path ? [...thread, pending.data] : thread;
+    for (const m of messages) {
+      all.push({
+        id: messageGraphId(entry.path, m.id),
+        kind: "message",
+        title: truncate(markdownToText(m.content).split("\n")[0] ?? "", 90) || "…",
+        parentId: m.parent ? messageGraphId(entry.path, m.parent) : nodeId,
+        depth: 0,
+        childCount: 0,
+        expandable: false,
+        expanded: false,
+        message: {
+          conversation: entry.path,
+          kind: entry.meta.kind,
+          data: m,
+          ...(pending && m === pending.data ? { pending: true } : {}),
+        },
+      });
+    }
+  }
+  const byId = new Map(all.map((i) => [i.id, i]));
+  const children = new Map<string, GraphItem[]>();
+  for (const item of all) {
+    children.set(item.parentId!, [...(children.get(item.parentId!) ?? []), item]);
+  }
+  const kidsOf = (id: string): GraphItem[] => children.get(id) ?? [];
+  // Depths, from the page down.
+  const depthOf = (item: GraphItem): number => {
+    let depth = 1;
+    for (let at = byId.get(item.parentId!); at && depth <= all.length; at = byId.get(at.parentId!))
+      depth++;
+    return depth;
+  };
+  for (const item of all) {
+    item.depth = depthOf(item);
+    item.childCount = kidsOf(item.id).length;
+    item.expandable = item.childCount > 0;
+  }
+
+  const activeId = wanted && byId.has(wanted) ? wanted : nodeId;
+  const branch: string[] = [];
+  for (let at: string | undefined = activeId; at && at !== nodeId; at = byId.get(at)?.parentId!)
+    branch.unshift(at);
+  branch.unshift(nodeId);
+  const continuation: string[] = [];
+  for (let at = activeId; ;) {
+    const kids = kidsOf(at);
+    const next = kids.find((k) => k.id === trail.get(at)) ?? kids.at(-1);
+    if (!next || continuation.length > all.length) break;
+    continuation.push(next.id);
+    at = next.id;
+  }
+  const parentOfActive = byId.get(activeId)?.parentId ?? null;
+  const shown = new Set<string>([...branch, ...continuation]);
+  for (const item of all) {
+    if (item.parentId === activeId || (parentOfActive !== null && item.parentId === parentOfActive))
+      shown.add(item.id);
+  }
+  shown.delete(nodeId);
+  const items = all.filter((i) => shown.has(i.id));
+  for (const item of items) item.expanded = kidsOf(item.id).some((k) => shown.has(k.id));
+  const edges = items.map((i) => ({
+    id: `${i.parentId}->${i.id}`,
+    source: i.parentId!,
+    target: i.id,
+  }));
+  return { items, edges, branch, line: [...branch, ...continuation], activeId };
+}
+
+/**
+ * Positions (top left corner) of the discussion mode: a tree from top to bottom — the page at the
+ * top, at (0, 0) the middle of its top edge; one row per depth, as high as its highest card; the
+ * line (the branch and its continuation) straight down, the other answers on both sides. The
+ * same layout as `layoutTree`, turned a quarter.
+ */
+export function layoutTalk(
+  nodeId: string,
+  items: readonly Pick<GraphItem, "id" | "parentId" | "depth">[],
+  size: (id: string) => Size,
+  options: { rowGap?: number; columnGap?: number; line?: readonly string[] } = {},
+): Map<string, Point> {
+  const turned = (id: string): Size => {
+    const s = size(id);
+    return { width: s.height, height: s.width };
+  };
+  const positions = layoutTree([{ id: nodeId, parentId: null, depth: 0 }, ...items], turned, {
+    columnGap: options.rowGap ?? 36,
+    rowGap: options.columnGap ?? 20,
+    line: options.line ?? [],
+  });
+  const out = new Map<string, Point>();
+  for (const [id, p] of positions) out.set(id, { x: p.y, y: p.x });
+  return out;
 }

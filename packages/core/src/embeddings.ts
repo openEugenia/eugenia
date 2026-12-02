@@ -6,12 +6,8 @@
  * The vector is quantized to 8 bits (one scale factor per vector): four times less space than
  * 32-bit floats, for a practically identical similarity ranking.
  */
-import {
-  discussionEmbeddingPath,
-  discussionText,
-  parseDiscussion,
-  type DiscussionMeta,
-} from "./discussion.ts";
+import { readDiscussionIn } from "./conversation.ts";
+import { discussionEmbeddingPath, discussionText, type DiscussionMeta } from "./discussion.ts";
 import { isSearchableDiscussion } from "./hierarchy.ts";
 import { markdownToText } from "./markdown.ts";
 import type { WikiView } from "./operations.ts";
@@ -389,7 +385,7 @@ export async function vectorItems(
   for (const { path, meta } of discussions) {
     if (meta && !isSearchableDiscussion(meta)) continue;
     if (!view.files.has(path)) continue;
-    const doc = parseDiscussion(await view.readText(path));
+    const doc = await readDiscussionIn(view, path);
     if (!doc.fields.id || !isSearchableDiscussion({ kind: doc.fields.kind ?? "discussion" })) {
       continue;
     }

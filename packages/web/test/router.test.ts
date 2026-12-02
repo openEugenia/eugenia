@@ -45,6 +45,7 @@ describe("routes", () => {
     { name: "graph", id: "01ABC", open: "/n/01ABC/new?type=knowledge" },
     { name: "graph", open: "/library" },
     { name: "root", at: "01ABC" },
+    { name: "root", at: "message:discussions/x/index.md#01MSG", talk: "01ABC" },
     { name: "root", at: "01SRC#origins/lilitu" },
     { name: "root", at: "discussion:discussions/2026-01-01-1000-x.md", open: "/n/01ABC/quiz" },
     { name: "graph", id: "01CAT", at: "01ABC", open: "/n/01ABC" },

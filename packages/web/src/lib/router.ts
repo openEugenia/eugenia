@@ -18,9 +18,11 @@ import { parseRepo, repoLabel, type RepoRef } from "./repo.ts";
 
 export type Route =
   /**
-   * The unified graph of the whole wiki. `at`: its active card (its identifier in the graph);
-   * `open`: the activity open in a window over the graph — the page of a card, the editor, the
-   * library… — as its address in the app (`/n/<id>`, `/n/<id>/edit`, `/search?q=…`).
+   * The unified graph of the whole wiki. `at`: its active card (its identifier in the graph: a
+   * page, a part of an index, a discussion, a message); `talk`: the page whose conversations are
+   * shown (the discussion mode); `open`: the activity open in a window over the graph — the page
+   * of a card, the editor, the library… — as its address in the app (`/n/<id>`, `/n/<id>/edit`,
+   * `/search?q=…`).
    */
   | ({ name: "root" } & GraphState)
   /** Page; for a source, `section` points to a section of its index (`2.1`). */
@@ -59,6 +61,7 @@ export type Route =
 /** What the address of the unified graph carries besides its root (see `Route`). */
 export interface GraphState {
   at?: string;
+  talk?: string;
   open?: string;
 }
 
@@ -182,8 +185,9 @@ function queryString(params: Record<string, string | undefined>): string {
 
 function graphState(query: URLSearchParams): GraphState {
   const at = query.get("at");
+  const talk = query.get("talk");
   const open = query.get("open");
-  return { ...(at ? { at } : {}), ...(open ? { open } : {}) };
+  return { ...(at ? { at } : {}), ...(talk ? { talk } : {}), ...(open ? { open } : {}) };
 }
 
 /** A value of an address, its slashes and colons kept readable. */
@@ -195,6 +199,7 @@ function readable(value: string): string {
 function graphQuery(state: GraphState): string[] {
   return [
     state.at ? `at=${readable(state.at)}` : "",
+    state.talk ? `talk=${readable(state.talk)}` : "",
     state.open ? `open=${readable(state.open)}` : "",
   ].filter(Boolean);
 }
@@ -296,9 +301,9 @@ export function graphActivity(route: Route): Route | null {
 export function routeNodeId(route: Route): string | undefined {
   switch (route.name) {
     case "root":
-      return routeNodeIdOf(graphActivity(route)) ?? pageOf(route.at);
+      return routeNodeIdOf(graphActivity(route)) ?? route.talk ?? pageOf(route.at);
     case "graph":
-      return routeNodeIdOf(graphActivity(route)) ?? pageOf(route.at) ?? route.id;
+      return routeNodeIdOf(graphActivity(route)) ?? route.talk ?? pageOf(route.at) ?? route.id;
     case "node":
     case "edit":
     case "extract":
@@ -321,7 +326,7 @@ function routeNodeIdOf(route: Route | null): string | undefined {
 
 /** The page of a card of the graph: itself, or the source of a part of its index. */
 function pageOf(at: string | undefined): string | undefined {
-  if (!at || at.startsWith("discussion:")) return undefined;
+  if (!at || at.startsWith("discussion:") || at.startsWith("message:")) return undefined;
   return at.split("#")[0];
 }
 

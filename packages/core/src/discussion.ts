@@ -1,6 +1,8 @@
 /**
- * Discussions: free discussions, questions about the tree, quizzes and quick notes. One file
- * per discussion in the discussions folder, one section per message (§5.6).
+ * Discussions: free discussions, questions about the tree, quizzes and quick notes, in the
+ * discussions folder (§5.6). This module reads and writes a discussion file — its fields, then one
+ * section per message —: a quiz, a saved question, a discussion of the earlier format, or the
+ * index of a conversation (its messages are then one file each, see `conversation.ts`).
  */
 import type { WikiConfig } from "./config.ts";
 import { asString, parseDocument, serializeDocument } from "./frontmatter.ts";
@@ -8,7 +10,7 @@ import { markdownToText, truncate } from "./markdown.ts";
 import { parseVisibility } from "./pages.ts";
 import { joinPath } from "./paths.ts";
 import { slugify, uniqueName } from "./slug.ts";
-import { DISCUSSION_EMBEDDINGS_DIR } from "./tree.ts";
+import { DISCUSSION_EMBEDDINGS_DIR, discussionName } from "./tree.ts";
 import { fileStamp } from "./time.ts";
 import { parseDiscussionKind, type DiscussionKind, type Visibility } from "./types.ts";
 
@@ -255,7 +257,11 @@ export interface DiscussionMeta {
 export const DISCUSSION_PREVIEW_LENGTH = 160;
 
 export function discussionMeta(text: string): DiscussionMeta {
-  const doc = parseDiscussion(text);
+  return discussionMetaOf(parseDiscussion(text));
+}
+
+/** The metadata of a discussion read whole (a conversation: its index and its messages). */
+export function discussionMetaOf(doc: DiscussionDocument): DiscussionMeta {
   const f = doc.fields;
   const meta: DiscussionMeta = {
     id: f.id,
@@ -303,6 +309,5 @@ export function discussionEmbeddingPath(
   config: Pick<WikiConfig, "discussions">,
   path: string,
 ): string {
-  const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
-  return joinPath(config.discussions, DISCUSSION_EMBEDDINGS_DIR, `${name}.json`);
+  return joinPath(config.discussions, DISCUSSION_EMBEDDINGS_DIR, `${discussionName(path)}.json`);
 }

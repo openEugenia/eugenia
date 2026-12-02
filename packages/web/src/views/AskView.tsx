@@ -5,7 +5,7 @@
  * starting from the elements closest in meaning to the question (exhaustive search, with search
  * by meaning set up), then answers from what she read only, citing it.
  */
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
   BookOpen,
@@ -29,6 +29,7 @@ import { Markdown } from "../components/Markdown.tsx";
 import { NodePicker } from "../components/NodePicker.tsx";
 import { taskContext } from "../lib/ai.ts";
 import { elementLink, portableLinks } from "../lib/discussions.ts";
+import { peekHandoff, takeHandoff } from "../lib/handoff.ts";
 import { useCanEdit, useDerived, useIsOwner, useReveal } from "../lib/hooks.ts";
 import { branchInvolvesPrivate, hierarchyNavigator, semanticCandidates } from "../lib/retrieval.ts";
 import { href, navigate } from "../lib/router.ts";
@@ -78,9 +79,29 @@ export function AskView({ id }: { id?: string }) {
   const abort = useRef<AbortController | null>(null);
   const response = useReveal<HTMLElement>();
 
-  const run = async (e: FormEvent): Promise<void> => {
+  // Opened from the input of a card of the graph: its question is asked at once.
+  const [handoff] = useState(() => peekHandoff({ name: "ask", ...(id ? { id } : {}) }));
+  const askNow = useRef<((text: string) => void) | null>(null);
+  useEffect(() => {
+    const message = handoff?.message;
+    if (!message) return;
+    const timer = setTimeout(() => {
+      if (takeHandoff(handoff)) askNow.current?.(message);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [handoff]);
+
+  const run = (e: FormEvent): void => {
     e.preventDefault();
-    const text = question.trim();
+    void ask(question);
+  };
+  askNow.current = (text) => {
+    setQuestion(text);
+    void ask(text);
+  };
+
+  const ask = async (typed: string): Promise<void> => {
+    const text = typed.trim();
     if (!text || running || !useWiki.getState().workspace) return;
     setAsked(text);
     setSteps([]);
@@ -203,7 +224,7 @@ export function AskView({ id }: { id?: string }) {
         )}
       </p>
       {!owner && <InfoBox>Only the public part of this wiki is consulted.</InfoBox>}
-      <form className="composer" style={{ position: "static" }} onSubmit={(e) => void run(e)}>
+      <form className="composer" style={{ position: "static" }} onSubmit={run}>
         <textarea
           className="oe-textarea"
           placeholder="What does my wiki say about…?"

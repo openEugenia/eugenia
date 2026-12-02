@@ -1561,6 +1561,205 @@ dialog.modal::backdrop {
   height: 0.95em;
 }
 
+/* The discussion mode: a page forward, its conversations under it, the graph blurred behind. */
+.graph-canvas.is-talking .react-flow__node.is-background {
+  filter: blur(3px) grayscale(0.4);
+  opacity: 0.35;
+  pointer-events: none;
+  transition:
+    filter 0.2s ease,
+    opacity 0.2s ease;
+}
+.graph-canvas.is-talking .graph-edge.is-background {
+  opacity: 0.15;
+}
+.graph-canvas .graph-edge--message .react-flow__edge-path {
+  stroke: var(--oe-color-border-strong);
+}
+.talk-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--oe-space-2);
+  padding: var(--oe-space-1) var(--oe-space-2) var(--oe-space-1) var(--oe-space-3);
+  border: var(--oe-border-width) solid var(--oe-color-border);
+  border-radius: var(--oe-radius-full);
+  background-color: var(--oe-color-surface-raised);
+  box-shadow: var(--oe-shadow-md);
+  font-size: var(--oe-font-size-sm);
+}
+.talk-banner > svg.lucide {
+  width: 1rem;
+  height: 1rem;
+  color: var(--oe-color-primary);
+}
+.talk-banner .kbd {
+  margin-left: var(--oe-space-1);
+}
+/* A message: yours tinted, Eugenia's plain; the active one in full, with its reply. */
+.message-card {
+  --graph-accent: var(--oe-color-border-strong);
+  width: 20rem;
+}
+.message-card--user {
+  --graph-accent: var(--oe-color-primary);
+  background-color: color-mix(in srgb, var(--oe-color-primary) 6%, var(--oe-color-surface-raised));
+}
+.message-card--eugenia {
+  --graph-accent: var(--viz-series-2);
+}
+.message-card.is-selected {
+  width: 24rem;
+}
+.message-card.is-pending {
+  border-style: dashed;
+}
+.message-card__time {
+  color: var(--oe-color-text-muted);
+  font-size: var(--oe-font-size-xs);
+  white-space: nowrap;
+}
+.message-card__text {
+  font-size: var(--oe-font-size-sm);
+  overflow-wrap: anywhere;
+}
+.message-card__text .prose {
+  font-size: var(--oe-font-size-sm);
+}
+.message-card:not(.is-selected):not(.is-pending) .message-card__text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+.message-card.is-selected .message-card__text {
+  max-height: 24rem;
+  overflow-y: auto;
+  cursor: auto;
+  user-select: text;
+}
+/* Answers not shown: how many, under the card. */
+.graph-card__more.message-card__more {
+  top: auto;
+  right: 50%;
+  bottom: 0;
+  transform: translate(50%, 50%);
+}
+
+/* The input of the active card: to write to Eugenia about it, answer it, quiz it… */
+.card-input {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oe-space-1);
+}
+.card-input__field {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--oe-space-1);
+  padding: 2px 2px 2px var(--oe-space-2);
+  border: var(--oe-border-width) solid var(--oe-color-border);
+  border-radius: var(--oe-radius-md);
+  background-color: var(--oe-color-surface);
+}
+.card-input__field:focus-within {
+  border-color: var(--oe-color-focus);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--oe-color-focus) 25%, transparent);
+}
+.card-input__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 1.75rem;
+  max-height: 10rem;
+  padding: var(--oe-space-1) 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--oe-color-text);
+  font: inherit;
+  font-size: var(--oe-font-size-sm);
+  line-height: 1.4;
+  resize: none;
+  overflow-y: auto;
+}
+.card-input__text::placeholder {
+  color: var(--oe-color-text-muted);
+}
+.card-input__hint {
+  color: var(--oe-color-text-muted);
+  font-size: var(--oe-font-size-xs);
+}
+.card-input__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--oe-space-1);
+}
+.card-input__action {
+  padding-inline: var(--oe-space-2);
+  border: var(--oe-border-width) solid var(--oe-color-border);
+  border-radius: var(--oe-radius-full);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A quiz due (the mastery below the reminder threshold): put forward. */
+.card-input__action.is-due {
+  border-color: var(--oe-color-warning);
+  background-color: color-mix(in srgb, var(--oe-color-warning) 12%, transparent);
+  color: var(--oe-color-text);
+}
+.card-input__reveal {
+  align-self: flex-start;
+}
+.card-input__commands {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 2px;
+  list-style: none;
+  border: var(--oe-border-width) solid var(--oe-color-border);
+  border-radius: var(--oe-radius-md);
+  background-color: var(--oe-color-surface-raised);
+  box-shadow: var(--oe-shadow-md);
+  font-size: var(--oe-font-size-xs);
+}
+.card-input__command {
+  display: flex;
+  align-items: baseline;
+  gap: var(--oe-space-1);
+  padding: var(--oe-space-1) var(--oe-space-2);
+  border-radius: var(--oe-radius-sm);
+  cursor: pointer;
+}
+.card-input__command svg.lucide {
+  flex: none;
+  align-self: center;
+  width: 0.9rem;
+  height: 0.9rem;
+}
+.card-input__command code {
+  font-weight: var(--oe-font-weight-semibold);
+}
+.card-input__command[aria-selected="true"] {
+  background-color: var(--oe-color-primary-subtle);
+}
+.card-input__offer,
+.card-input__result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oe-space-1);
+  padding: var(--oe-space-2);
+  border-radius: var(--oe-radius-md);
+  background-color: var(--oe-color-surface);
+  font-size: var(--oe-font-size-sm);
+}
+.card-input__offer {
+  border: var(--oe-border-width) solid var(--oe-color-primary);
+}
+.card-input__result .prose {
+  font-size: var(--oe-font-size-sm);
+}
+
 /* The answers given to a flashcard in the quizzes, in the flashcard (its card, its page). */
 .quiz-answers {
   display: flex;

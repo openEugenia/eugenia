@@ -3,7 +3,7 @@
  * and synchronization (§10).
  */
 import { create } from "zustand";
-import { gitBlobSha, type FileChange } from "@openeugenia/core";
+import { gitBlobSha, isUnder, type FileChange } from "@openeugenia/core";
 import {
   AnonymousBackend,
   OwnerBackend,
@@ -66,8 +66,6 @@ interface WikiState {
   resolveConflict(path: string, resolution: ConflictResolution): Promise<void>;
   forget(): Promise<void>;
 }
-
-const QUIZ_PATH = /\/_quizzes\/[^/]+\.md$/;
 
 /** Owner mode keeps local writing offline (queue). */
 export function canEdit(state: Pick<WikiState, "resolved" | "workspace">): boolean {
@@ -215,10 +213,12 @@ export const useWiki = create<WikiState>((set, get) => {
           mode: resolved.mode,
           openedAt: new Date().toISOString(),
         }).catch(() => undefined);
-        // Interrupted quizzes (page closed): automatic commit.
-        const orphanQuizzes = uncommittedPaths(ws.pending).filter((p) => QUIZ_PATH.test(p));
-        if (orphanQuizzes.length > 0)
-          await get().commit("Interrupted quiz: saving the answers", orphanQuizzes);
+        // Discussions left unsaved (the page closed before their minute): saved now — their
+        // messages, notes and quiz answers.
+        const unsaved = uncommittedPaths(ws.pending).filter((p) =>
+          isUnder(derived.config.discussions, p),
+        );
+        if (unsaved.length > 0) await get().commit("Discussions: saving the messages", unsaved);
         else if (ws.pending.queue.length > 0) await get().flush();
       } catch (error) {
         if (stale()) return;

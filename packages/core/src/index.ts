@@ -22,6 +22,7 @@ export * from "./extraction.ts";
 export * from "./embeddings.ts";
 export * from "./mastery.ts";
 export * from "./visibility.ts";
+export * from "./conversation.ts";
 export * from "./operations.ts";
 export * from "./wiki.ts";
 export * from "./wiki-index.ts";

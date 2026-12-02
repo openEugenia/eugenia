@@ -16,6 +16,8 @@ test.describe("public reading (anonymous)", () => {
     await expect(sidebar(page)).not.toContainText("Philosophy");
     await expect(sidebar(page)).not.toContainText("First exoplanet");
     await expect(page.locator(".app-bar")).toContainText("Public");
+    // Without an AI, a reader has no input to write to Eugenia.
+    await expect(page.locator(".card-input")).toHaveCount(0);
 
     await sidebar(page).getByRole("link", { name: "Religion and beliefs" }).click();
     await expect(

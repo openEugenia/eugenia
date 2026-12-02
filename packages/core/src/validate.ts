@@ -1,5 +1,6 @@
 /** Format validation of a wiki (CLI `validate`, publication, editing outside the app). */
-import { parseDiscussion, quizEvents } from "./discussion.ts";
+import { readDiscussionIn } from "./conversation.ts";
+import { quizEvents } from "./discussion.ts";
 import { internalLinks, linkedNode } from "./links.ts";
 import type { WikiView } from "./operations.ts";
 import { knowledgeStatement, parseFlashcardBody, parsePage } from "./pages.ts";
@@ -125,7 +126,7 @@ export async function validateWiki(
   }
 
   for (const file of tree.discussions) {
-    const discussion = parseDiscussion(await view.readText(file.path));
+    const discussion = await readDiscussionIn(view, file.path);
     if (discussion.error) {
       problems.push({
         level: "warning",

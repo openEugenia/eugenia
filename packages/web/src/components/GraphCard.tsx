@@ -1,12 +1,13 @@
 /**
  * Card of an element in the unified graph (§9.2, view 7): category, knowledge item, flashcard,
  * source, section of an index or discussion. It shows what the element is; active, its content,
- * to read — a flashcard, the answers given to it in the quizzes. Every action on it is on its
- * page, opened in a window over the graph from the card, by a double click or with the space bar:
- * with the menu of the graph, the graph alone is enough to reach everything the app does. Its
- * visibility icon makes it public or private in one click.
+ * to read — a flashcard, the answers given to it in the quizzes —, and an input to write to
+ * Eugenia about it, answer it, quiz it… (`CardInput`). Every action on it is on its page, opened
+ * in a window over the graph from the card, by a double click or with the space bar: with the
+ * menu of the graph, the graph alone is enough to reach everything the app does. Its visibility
+ * icon makes it public or private in one click.
  */
-import { createContext, memo, useContext, useEffect, useState, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { ChevronRight, ListTree, PanelTop } from "lucide-react";
 import {
@@ -25,7 +26,6 @@ import type { GraphItem } from "../lib/graph.ts";
 import { formatDate, formatPercent, plural } from "../lib/format.ts";
 import { useDerived, useText } from "../lib/hooks.ts";
 import { useSourceIndex } from "../lib/indexing.ts";
-import type { BranchMastery } from "../lib/mastery.ts";
 import { useTasks } from "../lib/tasks.ts";
 import { useWiki } from "../store/wiki.ts";
 import { MasteryMeter } from "./charts.tsx";
@@ -39,31 +39,18 @@ import {
   TypeIcon,
   UnsourcedBadge,
 } from "./common.tsx";
+import { CardInput } from "./CardInput.tsx";
+import { useGraph } from "./GraphContext.ts";
 import { Markdown } from "./Markdown.tsx";
 import { VisibilityToggle } from "./NodeActions.tsx";
 import { QuizAnswers, useQuizAnswers } from "./QuizAnswers.tsx";
 import { INDEX_STATUS_LABELS } from "./SourcePanels.tsx";
 
-export interface GraphContextValue {
-  owner: boolean;
-  editable: boolean;
-  focusId: string;
-  threshold: number;
-  mastery: Map<string, BranchMastery>;
-  /** Opens the page of a card in a window over the graph, with every action on it. */
-  openPage(id: string): void;
-}
-
-export const GraphContext = createContext<GraphContextValue | null>(null);
-
-function useGraph(): GraphContextValue {
-  const value = useContext(GraphContext);
-  if (!value) throw new Error("GraphCard outside of the graph.");
-  return value;
-}
-
-/** `branch`: the card is on the branch of the active element (from the root down to it). */
-export type GraphCardNode = Node<{ item: GraphItem; branch: boolean }, "item">;
+/**
+ * A card of the graph: an element (`item`), or a message of the discussion mode (`message`).
+ * `branch`: the card is on the branch of the active element (from the root down to it).
+ */
+export type GraphCardNode = Node<{ item: GraphItem; branch: boolean }, "item" | "message">;
 
 export const KIND_LABELS: Record<GraphItem["kind"], string> = {
   category: "Category",
@@ -72,6 +59,7 @@ export const KIND_LABELS: Record<GraphItem["kind"], string> = {
   source: "Source",
   section: "Part of an index",
   discussion: "Discussion",
+  message: "Message",
 };
 
 function kindLabel(item: GraphItem, rootId: string): string {
@@ -257,23 +245,20 @@ function KnowledgeContent({ node }: { node: WikiNode }) {
   );
 }
 
-/** The question, then the answers given to it in the quizzes (the latest ones). */
+/** The question (the input of the card takes the answer; see `CardInput`). */
 function FlashcardContent({ node }: { node: WikiNode }) {
   return (
-    <>
-      <PageText
-        node={node}
-        render={(body) => (
-          <div className="graph-card__text">
-            <Markdown
-              text={parseFlashcardBody(body).question || "_(missing question)_"}
-              path={node.indexPath}
-            />
-          </div>
-        )}
-      />
-      <QuizAnswers cardId={node.id} limit={3} />
-    </>
+    <PageText
+      node={node}
+      render={(body) => (
+        <div className="graph-card__text">
+          <Markdown
+            text={parseFlashcardBody(body).question || "_(missing question)_"}
+            path={node.indexPath}
+          />
+        </div>
+      )}
+    />
   );
 }
 
@@ -463,6 +448,9 @@ const Card = memo(function Card({
       {selected && (
         <div className="graph-card__body nodrag nowheel nopan">
           <Content item={item} />
+          <CardInput item={item} />
+          {/* The answers given to it in the quizzes: the latest ones. */}
+          {item.kind === "flashcard" && <QuizAnswers cardId={item.id} limit={3} />}
           <button
             type="button"
             className="oe-button oe-button--secondary oe-button--sm graph-card__open"
@@ -489,6 +477,8 @@ const Card = memo(function Card({
         </span>
       )}
       <Handle type="source" position={Position.Right} isConnectable={false} />
+      {/* Its conversations, under it in the discussion mode. */}
+      <Handle type="source" id="below" position={Position.Bottom} isConnectable={false} />
     </div>
   );
 });

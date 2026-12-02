@@ -6,12 +6,8 @@
  * not published disappear; the personal files of sources and quizzes are never published.
  */
 import { CONFIG_PATH, INDEX_JSON_PATH, serializePublicConfig } from "./config.ts";
-import {
-  discussionMeta,
-  parseDiscussion,
-  serializeDiscussion,
-  type DiscussionDocument,
-} from "./discussion.ts";
+import { readDiscussionIn } from "./conversation.ts";
+import { discussionMeta, serializeDiscussion, type DiscussionDocument } from "./discussion.ts";
 import { unlinkTargets } from "./links.ts";
 import { firstParagraph, truncate } from "./markdown.ts";
 import type { WikiView } from "./operations.ts";
@@ -210,7 +206,9 @@ export async function buildPublication(
   }
   // Discussions: private by default, quizzes are never published.
   for (const file of tree.discussions) {
-    const doc = parseDiscussion(await source.readText(file.path));
+    // A conversation is published as one file: its messages in its index, each with the message
+    // it answers.
+    const doc = await readDiscussionIn(source, file.path);
     if (doc.fields.visibility === "public" && doc.fields.kind !== "quiz") {
       publicDiscussions.set(file.path, doc);
       published.add(file.path);

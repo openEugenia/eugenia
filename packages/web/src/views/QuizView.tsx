@@ -20,13 +20,8 @@ import {
   currentMastery,
   dayNumber,
   discussionEntries,
-  knowledgeOf,
-  learningTargets,
   newDiscussionDocument,
   newDiscussionPath,
-  parseFlashcardBody,
-  parseKnowledgeBody,
-  parsePage,
   quizOrder,
   writeDiscussion,
   type CardState,
@@ -40,18 +35,14 @@ import { Breadcrumb, EmptyState, ErrorBox, InfoBox, Spinner } from "../component
 import { Markdown } from "../components/Markdown.tsx";
 import { taskContext } from "../lib/ai.ts";
 import { formatPercent, plural } from "../lib/format.ts";
+import { peekHandoff, takeHandoff } from "../lib/handoff.ts";
 import { useCanEdit, useDerived, useReveal } from "../lib/hooks.ts";
+import { loadCard, type CardContent } from "../lib/quiz.ts";
 import { href } from "../lib/router.ts";
 import { hasAI } from "../lib/settings.ts";
 import { useSettings } from "../store/settings.ts";
 import { errorMessage, toast } from "../store/ui.ts";
 import { useWiki } from "../store/wiki.ts";
-
-interface CardContent {
-  knowledge: string;
-  question: string;
-  answer: string;
-}
 
 interface Result {
   card: WikiNode;
@@ -61,23 +52,6 @@ interface Result {
 }
 
 const now = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-
-/** Question and answer of the flashcard, statement of the knowledge it tests (its parent page). */
-async function loadCard(card: WikiNode): Promise<CardContent> {
-  const workspace = useWiki.getState().workspace!;
-  const parsed = parseFlashcardBody(parsePage(await workspace.readText(card.indexPath)).body);
-  let knowledge = parsed.knowledge ?? "";
-  const parent = knowledgeOf(workspace.tree, card);
-  if (!knowledge && parent && parent.id !== card.id && !parent.virtual) {
-    knowledge = parseKnowledgeBody(
-      parsePage(await workspace.readText(parent.indexPath)).body,
-    ).statement;
-  }
-  const targets = learningTargets(knowledge);
-  const question = parsed.question || `Fill in: ${knowledge.replace(/\*\*[^*]+\*\*/g, "____")}`;
-  const answer = parsed.answer || targets.join(", ") || knowledge;
-  return { knowledge, question, answer };
-}
 
 /**
  * Below Eugenia's feedback: the card's official answer and the full knowledge item, to see what
@@ -152,6 +126,18 @@ export function QuizView({ id }: { id: string }) {
   const latest = useReveal<HTMLDivElement>();
   const live = useRef({ path, answered: 0, phase, title: node?.title ?? "" });
   live.current = { path, answered: results.length, phase, title: node?.title ?? "" };
+
+  // Opened from a card of the graph ("Quiz me"): the quiz starts at once, without its
+  // introduction (the evaluation by Eugenia when an AI is set up, else the self-assessment).
+  const [handoff] = useState(() => peekHandoff({ name: "quiz", id }));
+  const begin = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!handoff?.start) return;
+    const timer = setTimeout(() => {
+      if (takeHandoff(handoff)) begin.current?.();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [handoff]);
 
   // Leaving the page during a quiz: the answers already given are committed.
   useEffect(
@@ -235,6 +221,7 @@ export function QuizView({ id }: { id: string }) {
     setPhase("running");
     await ask(0, cards, fresh);
   };
+  begin.current = phase === "intro" ? () => void start() : null;
 
   const record = async (score: number, feedback: string, self: boolean): Promise<void> => {
     const card = order[index];

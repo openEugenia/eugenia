@@ -1,18 +1,14 @@
 /** Loads a complete wiki from a list of files and a reader. */
 import { CONFIG_PATH, parseConfig, type WikiConfig } from "./config.ts";
-import {
-  discussionMeta,
-  parseDiscussion,
-  quizEvents,
-  type DiscussionMeta,
-  type QuizEvent,
-} from "./discussion.ts";
+import { readDiscussionIn } from "./conversation.ts";
+import { discussionMetaOf, quizEvents, type DiscussionMeta, type QuizEvent } from "./discussion.ts";
 import { pageMeta } from "./pages.ts";
 import { basename, dirname, isReservedName, segmentsUnder } from "./paths.ts";
 import { parseSummary, type SummaryDocument } from "./summaries.ts";
 import {
   buildTree,
   isDiscussionPath,
+  isMessagePath,
   spaceOf,
   spaceRootPath,
   type PageMeta,
@@ -68,7 +64,10 @@ export function filesToLoad(
   const all = [...paths];
   const out = pageIndexPaths(config, all);
   for (const path of all) {
-    if (options.discussions !== false && isDiscussionPath(config, path)) {
+    if (
+      options.discussions !== false &&
+      (isDiscussionPath(config, path) || isMessagePath(config, path))
+    ) {
       out.push(path);
       continue;
     }
@@ -118,9 +117,9 @@ export async function loadWiki(source: WikiSource, options: LoadOptions = {}): P
   if (options.discussions !== false) {
     for (const file of tree.discussions) {
       reads.push(
-        source.readText(file.path).then((text) => {
-          discussions.set(file.path, discussionMeta(text));
-          events.push(...quizEvents(parseDiscussion(text), file.path));
+        readDiscussionIn({ tree, readText: source.readText }, file.path).then((doc) => {
+          discussions.set(file.path, discussionMetaOf(doc));
+          events.push(...quizEvents(doc, file.path));
         }),
       );
     }

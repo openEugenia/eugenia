@@ -8,7 +8,8 @@ import {
   buildTree,
   CONFIG_PATH,
   dirname,
-  discussionMeta,
+  assembleDiscussion,
+  discussionMetaOf,
   discussionNodes,
   filesToLoad,
   isContentPath,
@@ -17,10 +18,11 @@ import {
   pageIndexPaths,
   pageMeta,
   parseConfig,
-  parseDiscussion,
   parseSummary,
   PROMPTS_DIR,
   quizEvents,
+  threadOf,
+  type ThreadMessage,
   replayMastery,
   spaceOf,
   spaceRootPath,
@@ -61,6 +63,11 @@ export interface Derived {
   /** Discussion by identifier (knowledge extracted from a discussion). */
   discussionById: Map<string, DiscussionEntry>;
   /**
+   * The messages of each discussion (not of the quizzes), by its path, as a tree: a
+   * conversation (one file per message), or a discussion of the earlier format (a chain).
+   */
+  threads: Map<string, ThreadMessage[]>;
+  /**
    * Common hierarchy: sources filed in the categories of the wiki, discussions placed under the
    * page they were started from.
    */
@@ -83,7 +90,10 @@ export class Workspace implements WikiView {
   private texts = new Map<string, string>();
   private metaCache = new Map<string, PageMeta>();
   private summaryCache = new Map<string, SummaryDocument>();
-  private discussionCache = new Map<string, { meta: DiscussionMeta; events: QuizEvent[] }>();
+  private discussionCache = new Map<
+    string,
+    { meta: DiscussionMeta; events: QuizEvent[]; thread: ThreadMessage[] }
+  >();
   private filesCache: Map<string, RepoFile> | null = null;
   derived: Derived | null = null;
 
@@ -263,6 +273,7 @@ export class Workspace implements WikiView {
     // Discussions: metadata (list, attachment to pages) and quiz evaluations.
     const events: QuizEvent[] = [];
     const discussions: DiscussionEntry[] = [];
+    const threads = new Map<string, ThreadMessage[]>();
     for (const file of tree.discussions) {
       const fromIndex = !this.pending.changes[file.path]
         ? discussionsFromIndex?.[file.path]
@@ -271,14 +282,24 @@ export class Workspace implements WikiView {
         discussions.push({ path: file.path, meta: fromIndex });
         continue;
       }
-      let parsed = this.discussionCache.get(file.sha);
+      // A conversation: its index and its message files.
+      const parts = tree.messages.get(file.path) ?? [];
+      const key = [file.sha, ...parts.map((p) => p.sha)].join(":");
+      let parsed = this.discussionCache.get(key);
       if (!parsed) {
         const text = this.peekText(file.path);
-        if (text === undefined) continue;
-        parsed = { meta: discussionMeta(text), events: quizEvents(parseDiscussion(text)) };
-        this.discussionCache.set(file.sha, parsed);
+        const texts = parts.map((p) => this.peekText(p.path));
+        if (text === undefined || texts.some((t) => t === undefined)) continue;
+        const doc = assembleDiscussion(text, texts as string[]);
+        parsed = {
+          meta: discussionMetaOf(doc),
+          events: quizEvents(doc),
+          thread: doc.fields.kind === "quiz" ? [] : threadOf(doc),
+        };
+        this.discussionCache.set(key, parsed);
       }
       discussions.push({ path: file.path, meta: parsed.meta });
+      if (parsed.thread.length > 0) threads.set(file.path, parsed.thread);
       for (const event of parsed.events) events.push({ ...event, source: file.path });
     }
     const discussionsByNode = new Map<string, DiscussionEntry[]>();
@@ -338,6 +359,7 @@ export class Workspace implements WikiView {
       discussions,
       discussionsByNode,
       discussionById,
+      threads,
       hierarchy: buildHierarchy(tree, discussions),
       knowledgeBySource,
       quizEvents: events,

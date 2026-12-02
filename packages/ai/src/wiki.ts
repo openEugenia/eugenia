@@ -17,7 +17,7 @@ import {
   isSearchableDiscussion,
   markdownToText,
   needsSummary,
-  parseDiscussion,
+  readDiscussionIn,
   parseFlashcardBody,
   parseKnowledgeBody,
   parsePage,
@@ -348,7 +348,7 @@ export function treeNavigator(
           .join("\n\n");
       }
       const d = discussion(id);
-      if (d) return discussionText(parseDiscussion(await view.readText(d.path)));
+      if (d) return discussionText(await readDiscussionIn(view, d.path));
       const node = tree.nodes.get(id);
       if (!node || !visible(node)) return "";
       if (node.type === "source") {

@@ -3,6 +3,7 @@
  * delete; the caller groups them into one commit.
  */
 import type { WikiConfig } from "./config.ts";
+import { readDiscussionIn } from "./conversation.ts";
 import { parseDiscussion, type DiscussionDocument, serializeDiscussion } from "./discussion.ts";
 import { directoryMapper, encodeLinkPath, rewriteLinksForMove, unlinkTargets } from "./links.ts";
 import {
@@ -526,8 +527,9 @@ export function newDiscussionDocument(input: {
   return doc;
 }
 
+/** A discussion read whole: its file, or the index and the message files of a conversation. */
 export async function readDiscussion(view: WikiView, path: string): Promise<DiscussionDocument> {
-  return parseDiscussion(await view.readText(path));
+  return readDiscussionIn(view, path);
 }
 
 export function writeDiscussion(path: string, doc: DiscussionDocument): FileChange {
@@ -541,7 +543,11 @@ export function reservedEntries(view: Pick<WikiView, "files">, dir: string): Set
   return out;
 }
 
-/** Names of the existing files of the discussions folder. */
+/** Names of the existing files and conversation folders of the discussions folder. */
 export function discussionEntries(view: Pick<WikiView, "files" | "config">): Set<string> {
-  return reservedEntries(view, view.config.discussions);
+  const out = reservedEntries(view, view.config.discussions);
+  for (const path of view.files.keys()) {
+    if (dirname(dirname(path)) === view.config.discussions) out.add(basename(dirname(path)));
+  }
+  return out;
 }
