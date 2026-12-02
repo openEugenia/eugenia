@@ -25,7 +25,7 @@ import {
   semanticSearch,
   type SemanticIndex,
 } from "../lib/semantic.ts";
-import { hasEmbeddings } from "../lib/settings.ts";
+import { embeddingModel as embeddingModelOf, hasEmbeddings } from "../lib/settings.ts";
 import { useSettings } from "../store/settings.ts";
 import { errorMessage, toast } from "../store/ui.ts";
 import {
@@ -47,8 +47,7 @@ export function SearchView({ q }: { q?: string }) {
   const [loadedContents, setLoadedContents] = useState(0);
   const editable = useCanEdit();
   const settings = useSettings((s) => s.settings);
-  const embeddingModel =
-    owner && hasEmbeddings(settings) ? settings.ai.embeddings!.model : undefined;
+  const embeddingModel = owner && hasEmbeddings(settings) ? embeddingModelOf(settings) : undefined;
   const [mode, setMode] = useState<"words" | "meaning">("words");
   const [semantic, setSemantic] = useState<SemanticIndex | null>(null);
   const [hits, setHits] = useState<SimilarityHit[] | null>(null);

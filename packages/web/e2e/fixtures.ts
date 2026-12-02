@@ -41,10 +41,7 @@ export async function saveSettings(
     .setChecked(options.autoSummarize === true);
   if (options.token)
     await page.getByLabel("Personal access token (fine-grained)").fill(options.token);
-  if (options.anthropicKey) {
-    await page.locator("#main-kind").selectOption("anthropic");
-    await page.locator("#main-key").fill(options.anthropicKey);
-  }
+  if (options.anthropicKey) await page.getByLabel("Claude API key").fill(options.anthropicKey);
   await page.getByRole("button", { name: "Save the settings" }).click();
   if (options.anthropicKey) {
     // First AI configuration: question about private nodes.
@@ -56,6 +53,19 @@ export async function saveSettings(
 
 export function sidebar(page: Page) {
   return page.locator("aside.sidebar");
+}
+
+/**
+ * The side tree, hidden at first (the graph is enough), shown for the tests that use it: once per
+ * tab, so that a test can hide it again (or forget the choice) and reload.
+ */
+export async function showSideTree(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("e2e:side-tree")) return;
+    sessionStorage.setItem("e2e:side-tree", "set");
+    if (localStorage.getItem("eugenia:sidebar") === null)
+      localStorage.setItem("eugenia:sidebar", "shown");
+  });
 }
 
 /**

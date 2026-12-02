@@ -13,6 +13,7 @@ import type {
   ProviderInfo,
   ProviderKind,
   ReasoningEffort,
+  TranscribeOptions,
 } from "../types.ts";
 import { DEFAULT_OLLAMA_MODEL, DEFAULT_OLLAMA_URL, DEFAULT_OPENAI_URL } from "../constants.ts";
 
@@ -105,22 +106,25 @@ export class OpenAICompatibleProvider implements AIProvider {
   }
 
   private async post(
-    body: Record<string, unknown>,
+    body: Record<string, unknown> | FormData,
     signal?: AbortSignal,
     endpoint = "/chat/completions",
   ): Promise<Response> {
-    if (endpoint === "/chat/completions" && this.reasoningEffort) {
+    if (endpoint === "/chat/completions" && this.reasoningEffort && !(body instanceof FormData)) {
       body = { ...body, reasoning_effort: this.reasoningEffort };
     }
+    const payload: BodyInit = body instanceof FormData ? body : JSON.stringify(body);
+    const form = body instanceof FormData;
     let response: Response;
     try {
       response = await this.fetchImpl(`${this.baseUrl}${endpoint}`, {
         method: "POST",
         headers: {
-          "content-type": "application/json",
+          // (A form sets its own content type, with its boundary.)
+          ...(form ? {} : { "content-type": "application/json" }),
           ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
         },
-        body: JSON.stringify(body),
+        body: payload,
         ...(signal ? { signal } : {}),
       });
     } catch (error) {
@@ -263,6 +267,26 @@ export class OpenAICompatibleProvider implements AIProvider {
       );
     }
     return rows.map((r) => r.embedding as number[]);
+  }
+
+  /**
+   * Transcription of a recording (`/audio/transcriptions`: Voxtral at Mistral, Whisper
+   * elsewhere): its text, as said.
+   */
+  async transcribe(audio: Blob, options: TranscribeOptions = {}): Promise<string> {
+    const form = new FormData();
+    form.append("model", this.info.model);
+    form.append("file", audio, options.name || "audio");
+    if (options.language) form.append("language", options.language);
+    const response = await this.post(form, options.signal, "/audio/transcriptions");
+    const data = (await response.json()) as { text?: unknown };
+    if (typeof data.text !== "string") {
+      throw new AIError(
+        "invalid_output",
+        `${this.info.label} did not return a transcription: check that "${this.info.model}" is a transcription model.`,
+      );
+    }
+    return data.text.trim();
   }
 
   async countTokens(request: GenerateRequest): Promise<number> {

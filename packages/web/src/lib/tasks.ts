@@ -28,7 +28,7 @@ import { canEdit, useWiki } from "../store/wiki.ts";
 import { indexingContext, taskContext } from "./ai.ts";
 import { uncommittedPaths } from "./pending.ts";
 import { stageEmbeddings } from "./semantic.ts";
-import { hasAI, hasEmbeddings } from "./settings.ts";
+import { embeddingModel, hasAI, hasEmbeddings } from "./settings.ts";
 
 export type TaskKind = "index" | "summary";
 
@@ -206,7 +206,7 @@ async function saveIndex(
       const ws = useWiki.getState().workspace!;
       const indexed = ws.tree.nodes.get(sourceId);
       if (indexed) {
-        const items = await vectorItems(ws, settings.ai.embeddings!.model!, {
+        const items = await vectorItems(ws, embeddingModel(settings)!, {
           nodes: [indexed],
           discussions: [],
         });

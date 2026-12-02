@@ -60,6 +60,16 @@ export interface AIProvider {
   countTokens(request: GenerateRequest): Promise<number>;
   /** Embedding vectors, in the order of the texts (OpenAI-compatible providers). */
   embed?(texts: string[], signal?: AbortSignal): Promise<number[][]>;
+  /** Text of a recording (OpenAI-compatible providers with a transcription model). */
+  transcribe?(audio: Blob, options?: TranscribeOptions): Promise<string>;
+}
+
+export interface TranscribeOptions {
+  /** File name of the recording (its extension tells its format). */
+  name?: string;
+  /** Language spoken (ISO 639-1), when known: otherwise detected. */
+  language?: string;
+  signal?: AbortSignal;
 }
 
 /** Configuration of a provider, as entered in the settings. */

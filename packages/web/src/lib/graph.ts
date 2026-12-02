@@ -1,10 +1,18 @@
 /**
- * The unified graph (§9.2, view 7): the common hierarchy of the wiki as one tree — categories,
- * knowledge items and their flashcards, the sources filed in the categories and the sections
- * of their index, the discussions placed under the pages. Only the links of this tree are
- * drawn. Around the active item, only its branch from the root, its siblings and its children
- * are shown; the layout is computed (a tree from left to right, or concentric circles around
- * the root), never dragged, and the branch of the active item lies on one straight line.
+ * The unified graph (§9.2, view 0): the common hierarchy of the wiki as one tree. Each element
+ * shows its sub-elements in the middle — the categories and knowledge items of a category, the
+ * flashcards of a knowledge item and the answers given to each of them, the parts of the index of
+ * a source and the knowledge it proposes (with its flashcard), the messages of a discussion, each
+ * reply under the message it answers —, and two groups folded on both sides: above, its
+ * **sources** (the library itself under the root of the wiki: every source; the sources filed in
+ * a category; the sources a knowledge item cites), below, its **discussions**. Only the links of
+ * this tree are drawn. Around the active item, only its branch from the root, its siblings and
+ * its children are shown; the layout is computed (a tree from left to right), never dragged, and
+ * the branch of the active item lies on one straight line.
+ *
+ * A source lives in the library; in the sources of another element, it is shown again with its
+ * whole tree, its identifiers in the graph prefixed by the group (`sources:<id>~<identifier>`),
+ * so that the branch of every card is known from its identifier alone.
  *
  * This module has no React dependency: it builds the visible items and their positions.
  */
@@ -13,19 +21,45 @@ import {
   markdownToText,
   truncate,
   type DiscussionKind,
+  type KnowledgeCandidate,
+  type QuizEvent,
   type SourceIndexNode,
   type ThreadMessage,
   type WikiNode,
 } from "@openeugenia/core";
 import type { Route } from "./router.ts";
+import { normalizeTerm } from "./text.ts";
 import type { Derived, DiscussionEntry } from "./workspace.ts";
 
 export type GraphKind =
-  "category" | "knowledge" | "flashcard" | "source" | "section" | "discussion" | "message";
+  | "library"
+  | "category"
+  | "knowledge"
+  | "flashcard"
+  | "answer"
+  | "source"
+  | "section"
+  | "proposal"
+  | "proposed-card"
+  | "group"
+  | "discussion"
+  | "message";
+
+/** The groups folded beside the sub-elements of an element. */
+export type GroupKind = "sources" | "discussions";
 
 export interface GraphItem {
-  /** Page identifier, `<source id>#<path>` for a section, `discussion:<path>` for a discussion. */
+  /**
+   * Its identifier in the graph: a page (the library: its root), `<source id>#<path>` for a
+   * section, `proposal:<source id>#<path>@<n>` for knowledge proposed by an index and `card:…`
+   * for its flashcard, `sources:<id>` and `discussions:<id>` for the groups of an element,
+   * `discussion:<path>` for a discussion, `message:<path>#<id>` for a message, `answer:<card
+   * id>#<n>` for an answer to a flashcard; in the sources of an element other than the library,
+   * prefixed by the group (`sources:<id>~…`).
+   */
   id: string;
+  /** The same element without the prefix of a group: its identifier in the library. */
+  ref: string;
   kind: GraphKind;
   title: string;
   parentId: string | null;
@@ -35,18 +69,35 @@ export interface GraphItem {
   /** The item has (or may have) children. */
   expandable: boolean;
   expanded: boolean;
-  /** Page (category, knowledge, flashcard, source). */
+  /** Page (category, knowledge, flashcard, source), or the root of the library. */
   node?: WikiNode;
   /** Section: its source and its node in the index. */
   source?: WikiNode;
   section?: SourceIndexNode;
+  /** Knowledge proposed by the index of a source (`proposal`, `proposed-card`). */
+  proposal?: GraphProposal;
+  /** Group: what it gathers, and the page it belongs to. */
+  group?: { kind: GroupKind; owner: WikiNode };
   /** Discussion. */
   discussion?: DiscussionEntry;
-  /** Message of a conversation (discussion mode): its conversation, itself. */
+  /** Message of a conversation. */
   message?: GraphMessage;
+  /** Answer given to a flashcard in a quiz, and its flashcard. */
+  answer?: QuizEvent;
+  card?: WikiNode;
 }
 
-/** A message in the discussion mode of the graph. */
+/** A knowledge item proposed by the index of a source, to add to the wiki. */
+export interface GraphProposal {
+  source: WikiNode;
+  /** The part of the index that proposes it (`""`: its root). */
+  key: string;
+  /** Its rank in that part. */
+  n: number;
+  candidate: KnowledgeCandidate;
+}
+
+/** A message of a conversation in the graph. */
 export interface GraphMessage {
   /** Path of its conversation. */
   conversation: string;
@@ -62,12 +113,46 @@ export interface GraphEdge {
   target: string;
 }
 
+/** What the graph shows besides the wiki itself. */
+export interface GraphOptions {
+  /** Eugenia's answer being written, under the message it answers. */
+  pending?: GraphMessage | null;
+  /** The quick search of the library: only the sources it finds are shown under it. */
+  libraryQuery?: string;
+  /** Shown whatever the quick search (the branch of the active card). */
+  keep?: ReadonlySet<string>;
+}
+
 export function discussionGraphId(path: string): string {
   return `discussion:${path}`;
 }
 
 export function sectionGraphId(sourceId: string, key: string): string {
   return `${sourceId}#${key}`;
+}
+
+/** Identifier of a group of an element: its sources, or its discussions. */
+export function groupGraphId(kind: GroupKind, ownerId: string): string {
+  return `${kind}:${ownerId}`;
+}
+
+/** Identifier of a knowledge item proposed by an index, and of its flashcard. */
+export function proposalGraphId(sourceId: string, key: string, n: number, card = false): string {
+  return `${card ? "card" : "proposal"}:${sourceId}#${key}@${n}`;
+}
+
+/** The source, the part of its index and the rank of a proposal (or of its flashcard). */
+export function readProposalGraphId(
+  id: string,
+): { source: string; key: string; n: number; card: boolean } | null {
+  const card = id.startsWith("card:");
+  if (!card && !id.startsWith("proposal:")) return null;
+  const rest = id.slice(card ? "card:".length : "proposal:".length);
+  const hash = rest.indexOf("#");
+  const at = rest.lastIndexOf("@");
+  const n = Number(rest.slice(at + 1));
+  if (hash <= 0 || at < hash || !Number.isInteger(n) || n < 0) return null;
+  return { source: rest.slice(0, hash), key: rest.slice(hash + 1, at), n, card };
 }
 
 /** Identifier of a message in the graph: `message:<conversation path>#<message id>`. */
@@ -83,14 +168,113 @@ export function readMessageGraphId(id: string): { conversation: string; message:
   return hash > 0 ? { conversation: rest.slice(0, hash), message: rest.slice(hash + 1) } : null;
 }
 
+/** Identifier of an answer to a flashcard: `answer:<card id>#<n>`, `n` from the oldest (0). */
+export function answerGraphId(cardId: string, n: number): string {
+  return `answer:${cardId}#${n}`;
+}
+
+/** The flashcard and the rank of an answer of the graph; null for anything else. */
+export function readAnswerGraphId(id: string): { card: string; n: number } | null {
+  if (!id.startsWith("answer:")) return null;
+  const rest = id.slice("answer:".length);
+  const hash = rest.lastIndexOf("#");
+  const n = Number(rest.slice(hash + 1));
+  return hash > 0 && Number.isInteger(n) && n >= 0 ? { card: rest.slice(0, hash), n } : null;
+}
+
+/** The answers given to a flashcard, from the oldest. */
+export function answersOf(derived: Pick<Derived, "quizEvents">, cardId: string): QuizEvent[] {
+  return derived.quizEvents
+    .filter((e) => e.card === cardId)
+    .sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/** A source found by the quick search of the library: every word in its title, authors, tags… */
+export function libraryMatches(node: WikiNode, query: string): boolean {
+  const words = normalizeTerm(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return true;
+  const text = normalizeTerm(
+    [node.title, ...node.authors, ...node.tags, node.description ?? "", node.sourceKind ?? ""].join(
+      " ",
+    ),
+  );
+  return words.every((w) => text.includes(w));
+}
+
+const byTitle = (a: WikiNode, b: WikiNode): number =>
+  a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
+
+/** The sources of the library, by title (those of the quick search, the kept ones). */
+export function libraryChildren(
+  derived: Pick<Derived, "tree">,
+  query = "",
+  keep: ReadonlySet<string> = new Set(),
+): WikiNode[] {
+  return [...derived.tree.nodes.values()]
+    .filter((n) => n.type === "source" && !n.virtual)
+    .filter((n) => keep.has(n.id) || libraryMatches(n, query))
+    .sort(byTitle);
+}
+
 /**
- * The page of an element: its own page, the page of a part of an index, a discussion (that of a
- * message).
+ * The sources of an element, by title: those filed in a category, those a knowledge item cites
+ * (or was extracted from); none for the other elements (the root has the library).
+ */
+export function sourcesOf(
+  derived: Pick<Derived, "tree" | "hierarchy">,
+  node: WikiNode,
+): WikiNode[] {
+  const { tree, hierarchy } = derived;
+  if (node.id === tree.rootId) return [];
+  if (node.type === "category" && node.space === "wiki")
+    return [...(hierarchy.sourcesAt.get(node.id) ?? [])].sort(byTitle);
+  if (node.type !== "knowledge") return [];
+  const ids = new Set([...node.refs, ...(node.extractedFrom ? [node.extractedFrom] : [])]);
+  return [...ids]
+    .map((id) => tree.nodes.get(id))
+    .filter((n): n is WikiNode => n?.type === "source" && !n.virtual)
+    .sort(byTitle);
+}
+
+/** The discussions placed under an element, from the newest (not the quizzes). */
+export function discussionsOf(derived: Pick<Derived, "hierarchy">, id: string): DiscussionEntry[] {
+  return (derived.hierarchy.discussionsAt.get(id) ?? []).filter((entry) => inGraph(entry));
+}
+
+/**
+ * The page of an element: its own page, the page of a part of an index (that of a proposal), a
+ * discussion (that of a message), the quiz of an answer, the library, the page a group belongs to.
  */
 export function pageRoute(
-  item: Pick<GraphItem, "id" | "node" | "source" | "section" | "discussion" | "message">,
+  item: Pick<
+    GraphItem,
+    | "id"
+    | "kind"
+    | "node"
+    | "source"
+    | "section"
+    | "discussion"
+    | "message"
+    | "answer"
+    | "card"
+    | "proposal"
+    | "group"
+  >,
 ): Route {
+  if (item.kind === "library") return { name: "library" };
+  if (item.group)
+    return item.group.kind === "sources" && item.group.owner.type === "category"
+      ? { name: "library", category: item.group.owner.id }
+      : { name: "node", id: item.group.owner.id };
   if (item.message) return { name: "discussion", path: item.message.conversation };
+  if (item.answer)
+    return item.answer.source
+      ? { name: "discussion", path: item.answer.source }
+      : { name: "node", id: item.card?.id ?? item.answer.card };
+  if (item.proposal)
+    return item.proposal.key
+      ? { name: "node", id: item.proposal.source.id, section: item.proposal.key }
+      : { name: "node", id: item.proposal.source.id };
   if (item.source && item.section)
     return { name: "node", id: item.source.id, section: item.section.key };
   if (item.discussion) return { name: "discussion", path: item.discussion.path };
@@ -99,65 +283,167 @@ export function pageRoute(
 
 type Child =
   | { kind: "page"; node: WikiNode }
+  | { kind: "library"; node: WikiNode }
+  | { kind: "group"; group: GroupKind; owner: WikiNode; count: number }
   | { kind: "section"; source: WikiNode; section: SourceIndexNode }
-  | { kind: "discussion"; entry: DiscussionEntry };
+  | { kind: "proposal"; proposal: GraphProposal; card: boolean }
+  | { kind: "discussion"; entry: DiscussionEntry }
+  | { kind: "message"; entry: GraphMessage }
+  | { kind: "answer"; card: WikiNode; event: QuizEvent; n: number };
 
-/** Children of an element, in display order: categories, knowledge, sources, discussions. */
+/** The messages of a conversation (with Eugenia's answer being written, if it belongs there). */
+function threadWith(
+  derived: Derived,
+  conversation: string,
+  pending: GraphMessage | null | undefined,
+): ThreadMessage[] {
+  const thread = derived.threads.get(conversation) ?? [];
+  return pending?.conversation === conversation ? [...thread, pending.data] : thread;
+}
+
+/** The knowledge proposed by a part of an index, each with its rank. */
+function proposals(source: WikiNode, section: SourceIndexNode): Child[] {
+  return section.knowledge.map((candidate, n) => ({
+    kind: "proposal" as const,
+    proposal: { source, key: section.key, n, candidate },
+    card: false,
+  }));
+}
+
+/** Children of an element, in display order: its sources, its sub-elements, its discussions. */
 function childrenOf(
   derived: Derived,
-  item: Pick<GraphItem, "kind" | "node" | "source" | "section">,
+  item: Pick<
+    GraphItem,
+    "kind" | "node" | "source" | "section" | "group" | "discussion" | "message" | "proposal"
+  >,
   indexes: ReadonlyMap<string, SourceIndexNode | null>,
+  options: GraphOptions,
 ): Child[] | null {
-  const { tree, hierarchy } = derived;
-  const discussions = (id: string): Child[] =>
-    (hierarchy.discussionsAt.get(id) ?? [])
-      .filter((entry) => inGraph(entry))
-      .map((entry) => ({ kind: "discussion" as const, entry }));
+  const { tree } = derived;
   const pages = (ids: readonly string[]): WikiNode[] =>
     ids.map((id) => tree.nodes.get(id)).filter((n): n is WikiNode => n !== undefined);
+  /** The two folded groups of a page, around its sub-elements. */
+  const around = (node: WikiNode, middle: Child[]): Child[] => {
+    const sources = sourcesOf(derived, node).length;
+    const discussions = discussionsOf(derived, node.id).length;
+    return [
+      ...(sources > 0
+        ? [{ kind: "group" as const, group: "sources" as const, owner: node, count: sources }]
+        : []),
+      ...middle,
+      ...(discussions > 0
+        ? [
+            {
+              kind: "group" as const,
+              group: "discussions" as const,
+              owner: node,
+              count: discussions,
+            },
+          ]
+        : []),
+    ];
+  };
+  const messages = (
+    conversation: DiscussionEntry["path"],
+    kind: DiscussionKind,
+    parent: string | null,
+  ): Child[] => {
+    const pending = options.pending;
+    return threadWith(derived, conversation, pending)
+      .filter((m) => m.parent === parent)
+      .map((data) => ({
+        kind: "message" as const,
+        entry: {
+          conversation,
+          kind,
+          data,
+          ...(pending && data === pending.data ? { pending: true } : {}),
+        },
+      }));
+  };
   switch (item.kind) {
+    case "library":
+      return libraryChildren(derived, options.libraryQuery, options.keep).map((node) => ({
+        kind: "page" as const,
+        node,
+      }));
     case "category": {
       const node = item.node!;
       const kids = pages(node.childIds);
-      return [
+      const library = tree.nodes.get(tree.libraryId);
+      return around(node, [
+        // The library, at the top under the root of the wiki: its sources.
+        ...(node.id === tree.rootId && library
+          ? [{ kind: "library" as const, node: library }]
+          : []),
         ...kids
           .filter((n) => n.type === "category")
           .map((n) => ({ kind: "page" as const, node: n })),
         ...kids
           .filter((n) => n.type !== "category")
           .map((n) => ({ kind: "page" as const, node: n })),
-        ...(hierarchy.sourcesAt.get(node.id) ?? []).map((n) => ({
-          kind: "page" as const,
-          node: n,
-        })),
-        ...discussions(node.id),
-      ];
+      ]);
     }
     case "knowledge":
-      return [
-        ...pages(item.node!.childIds).map((n) => ({ kind: "page" as const, node: n })),
-        ...discussions(item.node!.id),
-      ];
+      return around(
+        item.node!,
+        pages(item.node!.childIds).map((n) => ({ kind: "page" as const, node: n })),
+      );
+    case "flashcard": {
+      // The answers given to it, the latest first.
+      const card = item.node!;
+      return answersOf(derived, card.id)
+        .map((event, n) => ({ kind: "answer" as const, card, event, n }))
+        .reverse();
+    }
     case "source": {
       const source = item.node!;
       const index = indexes.get(source.id);
-      // The sections are known once the index is read.
+      // The parts of the index and the knowledge it proposes are known once it is read.
       if (source.sourceIndex?.root && index === undefined) return null;
-      return [
+      return around(source, [
         ...(index?.children ?? []).map((section) => ({
           kind: "section" as const,
           source,
           section,
         })),
-        ...discussions(source.id),
-      ];
+        ...(index ? proposals(source, index) : []),
+      ]);
     }
     case "section":
-      return item.section!.children.map((section) => ({
-        kind: "section" as const,
-        source: item.source!,
-        section,
+      return [
+        ...item.section!.children.map((section) => ({
+          kind: "section" as const,
+          source: item.source!,
+          section,
+        })),
+        ...proposals(item.source!, item.section!),
+      ];
+    case "proposal": {
+      // Its flashcard, when the index proposes one.
+      const { candidate } = item.proposal!;
+      return candidate.question.trim() && candidate.answer.trim()
+        ? [{ kind: "proposal" as const, proposal: item.proposal!, card: true }]
+        : [];
+    }
+    case "group": {
+      const { kind, owner } = item.group!;
+      if (kind === "sources")
+        return sourcesOf(derived, owner).map((node) => ({ kind: "page" as const, node }));
+      return discussionsOf(derived, owner.id).map((entry) => ({
+        kind: "discussion" as const,
+        entry,
       }));
+    }
+    case "discussion": {
+      const entry = item.discussion!;
+      return messages(entry.path, entry.meta.kind, null);
+    }
+    case "message": {
+      const m = item.message!;
+      return m.pending ? [] : messages(m.conversation, m.kind, m.data.id);
+    }
     default:
       return [];
   }
@@ -168,97 +454,196 @@ function inGraph(entry: DiscussionEntry): boolean {
   return entry.meta.kind !== "quiz";
 }
 
-function kindOf(node: WikiNode): GraphKind {
+function kindOf(derived: Pick<Derived, "tree">, node: WikiNode): GraphKind {
+  if (node.id === derived.tree.libraryId) return "library";
   if (node.type === "knowledge" || node.type === "flashcard" || node.type === "source") {
     return node.type;
   }
   return "category";
 }
 
+/** The first line of a message, as its title. */
+function messageTitle(content: string): string {
+  return truncate(markdownToText(content).split("\n")[0] ?? "", 90) || "…";
+}
+
+const GROUP_TITLES: Record<GroupKind, string> = {
+  sources: "Sources",
+  discussions: "Discussions",
+};
+
+type Base = Omit<GraphItem, "id" | "childCount" | "expandable" | "expanded" | "depth">;
+
+function baseOf(derived: Derived, child: Child, parentId: string): Base {
+  switch (child.kind) {
+    case "page":
+    case "library":
+      return {
+        ref: child.node.id,
+        kind: kindOf(derived, child.node),
+        title: child.kind === "library" ? "Library" : child.node.title,
+        parentId,
+        node: child.node,
+      };
+    case "group":
+      return {
+        ref: groupGraphId(child.group, child.owner.id),
+        kind: "group",
+        title: GROUP_TITLES[child.group],
+        parentId,
+        group: { kind: child.group, owner: child.owner },
+      };
+    case "section":
+      return {
+        ref: sectionGraphId(child.source.id, child.section.key),
+        kind: "section",
+        title: child.section.name,
+        parentId,
+        source: child.source,
+        section: child.section,
+      };
+    case "proposal": {
+      const { source, key, n, candidate } = child.proposal;
+      return {
+        ref: proposalGraphId(source.id, key, n, child.card),
+        kind: child.card ? "proposed-card" : "proposal",
+        title: child.card ? candidate.question : candidate.title,
+        parentId,
+        proposal: child.proposal,
+      };
+    }
+    case "discussion":
+      return {
+        ref: discussionGraphId(child.entry.path),
+        kind: "discussion",
+        title: child.entry.meta.title || "Discussion",
+        parentId,
+        discussion: child.entry,
+      };
+    case "message":
+      return {
+        ref: messageGraphId(child.entry.conversation, child.entry.data.id),
+        kind: "message",
+        title: messageTitle(child.entry.data.content),
+        parentId,
+        message: child.entry,
+      };
+    case "answer":
+      return {
+        ref: answerGraphId(child.card.id, child.n),
+        kind: "answer",
+        title: child.event.answer?.trim() || "No answer typed",
+        parentId,
+        answer: child.event,
+        card: child.card,
+      };
+  }
+}
+
 /**
- * Visible items of the graph from a focus node: the focus, then the children of every unfolded
- * item. A source whose index is not loaded yet counts as unfoldable.
+ * Visible items of the graph from the root of the wiki: the root, then the children of every
+ * unfolded item. A source whose index is not loaded yet counts as unfoldable. The sources of an
+ * element other than the library are shown with the prefix of their group.
  */
 export function buildGraph(
   derived: Derived,
-  focusId: string,
   expanded: ReadonlySet<string>,
   indexes: ReadonlyMap<string, SourceIndexNode | null>,
+  options: GraphOptions = {},
 ): { items: GraphItem[]; edges: GraphEdge[] } {
   const items: GraphItem[] = [];
   const edges: GraphEdge[] = [];
-  const focus = derived.tree.nodes.get(focusId) ?? derived.tree.nodes.get(derived.tree.rootId)!;
-  const visit = (
-    base: Omit<GraphItem, "childCount" | "expandable" | "expanded" | "depth">,
-    depth: number,
-  ): void => {
-    const children = childrenOf(derived, base, indexes);
+  const root = derived.tree.nodes.get(derived.tree.rootId)!;
+  const visit = (base: Base, prefix: string, depth: number): void => {
+    const id = prefix + base.ref;
+    const children = childrenOf(derived, base, indexes, options);
     const known = children ?? [];
     const expandable = children === null || known.length > 0;
-    // The focus is always unfolded.
-    const open = expandable && (depth === 0 || expanded.has(base.id));
-    items.push({ ...base, depth, childCount: known.length, expandable, expanded: open });
-    if (base.parentId) {
-      edges.push({ id: `${base.parentId}->${base.id}`, source: base.parentId, target: base.id });
-    }
+    // The root is always unfolded.
+    const open = expandable && (depth === 0 || expanded.has(id));
+    items.push({ ...base, id, depth, childCount: known.length, expandable, expanded: open });
+    if (base.parentId)
+      edges.push({ id: `${base.parentId}->${id}`, source: base.parentId, target: id });
     if (!open) return;
-    for (const child of known) {
-      if (child.kind === "page") {
-        visit(
-          {
-            id: child.node.id,
-            kind: kindOf(child.node),
-            title: child.node.title,
-            parentId: base.id,
-            node: child.node,
-          },
-          depth + 1,
-        );
-      } else if (child.kind === "section") {
-        visit(
-          {
-            id: sectionGraphId(child.source.id, child.section.key),
-            kind: "section",
-            title: child.section.name,
-            parentId: base.id,
-            source: child.source,
-            section: child.section,
-          },
-          depth + 1,
-        );
-      } else {
-        visit(
-          {
-            id: discussionGraphId(child.entry.path),
-            kind: "discussion",
-            title: child.entry.meta.title || "Discussion",
-            parentId: base.id,
-            discussion: child.entry,
-          },
-          depth + 1,
-        );
-      }
-    }
+    // Under the sources of an element (not the library), the identifiers take its prefix.
+    const inner = base.kind === "group" && base.group!.kind === "sources" ? `${id}~` : prefix;
+    for (const child of known) visit(baseOf(derived, child, id), inner, depth + 1);
   };
-  visit({ id: focus.id, kind: kindOf(focus), title: focus.title, parentId: null, node: focus }, 0);
+  visit({ ref: root.id, kind: "category", title: root.title, parentId: null, node: root }, "", 0);
   return { items, edges };
 }
 
 /**
- * The branch of the graph of the whole wiki down to an element (its root first, the element
- * last), from its identifier in the graph (see `GraphItem.id`); null when the element is not in
- * the graph (a source filed in no category, an unknown page or discussion, a quiz). The parts of an index
- * are found from their key (a folder path), before the index is read.
+ * The branch of the graph down to an element (the root of the wiki first, the element last),
+ * from its identifier in the graph (see `GraphItem.id`); null when the element is not in the
+ * graph (an unknown page, discussion or message, a quiz, an empty group). The parts of an index
+ * and the knowledge they propose are found from their key, before the index is read.
  */
-export function graphPath(derived: Derived, id: string): string[] | null {
+export function graphPath(
+  derived: Derived,
+  id: string,
+  pending: GraphMessage | null = null,
+): string[] | null {
   const { tree, hierarchy } = derived;
-  if (id.startsWith("message:")) return null;
+  // In the sources of an element: the branch of the group, then that of the source in the
+  // library from the source down, prefixed.
+  const tilde = id.indexOf("~");
+  if (tilde > 0) {
+    const group = id.slice(0, tilde);
+    const above = group.startsWith("sources:") ? graphPath(derived, group, pending) : null;
+    const below = graphPath(derived, id.slice(tilde + 1), pending);
+    if (!above || !below || below[1] !== tree.libraryId) return null;
+    const owner = tree.nodes.get(group.slice("sources:".length))!;
+    if (!sourcesOf(derived, owner).some((s) => s.id === below[2])) return null;
+    return [...above, ...below.slice(2).map((step) => `${group}~${step}`)];
+  }
+  if (id === tree.libraryId) return [tree.rootId, tree.libraryId];
+  for (const kind of ["sources", "discussions"] as const) {
+    if (!id.startsWith(`${kind}:`)) continue;
+    const owner = tree.nodes.get(id.slice(kind.length + 1));
+    if (!owner) return null;
+    const count =
+      kind === "sources"
+        ? sourcesOf(derived, owner).length
+        : discussionsOf(derived, owner.id).length;
+    const above = count > 0 ? graphPath(derived, owner.id, pending) : null;
+    return above && [...above, id];
+  }
+  const proposal = readProposalGraphId(id);
+  if (proposal) {
+    const above = graphPath(
+      derived,
+      proposal.key ? sectionGraphId(proposal.source, proposal.key) : proposal.source,
+      pending,
+    );
+    const own = proposalGraphId(proposal.source, proposal.key, proposal.n);
+    return above && (proposal.card ? [...above, own, id] : [...above, id]);
+  }
+  const message = readMessageGraphId(id);
+  if (message) {
+    const thread = threadWith(derived, message.conversation, pending);
+    const byId = new Map(thread.map((m) => [m.id, m]));
+    const chain: string[] = [];
+    for (let at = byId.get(message.message); at; at = at.parent ? byId.get(at.parent) : undefined) {
+      if (chain.length > thread.length) return null;
+      chain.unshift(messageGraphId(message.conversation, at.id));
+    }
+    if (chain.length === 0) return null;
+    const above = graphPath(derived, discussionGraphId(message.conversation), pending);
+    return above && [...above, ...chain];
+  }
+  const answer = readAnswerGraphId(id);
+  if (answer) {
+    if (answer.n >= answersOf(derived, answer.card).length) return null;
+    const above = graphPath(derived, answer.card, pending);
+    return above && [...above, id];
+  }
   if (id.startsWith("discussion:")) {
     const path = id.slice("discussion:".length);
     const place = hierarchy.placeOf.get(path);
-    const entry = place === undefined ? undefined : hierarchy.discussionsAt.get(place);
-    if (!entry?.some((e) => e.path === path && inGraph(e))) return null;
-    const above = graphPath(derived, place!);
+    if (place === undefined || !discussionsOf(derived, place).some((e) => e.path === path))
+      return null;
+    const above = graphPath(derived, groupGraphId("discussions", place), pending);
     return above && [...above, id];
   }
   const hash = id.indexOf("#");
@@ -268,7 +653,7 @@ export function graphPath(derived: Derived, id: string): string[] | null {
       .slice(hash + 1)
       .split("/")
       .filter(Boolean);
-    const above = graphPath(derived, sourceId);
+    const above = graphPath(derived, sourceId, pending);
     return (
       above && [
         ...above,
@@ -278,9 +663,9 @@ export function graphPath(derived: Derived, id: string): string[] | null {
   }
   const node = tree.nodes.get(id);
   if (!node) return null;
-  if (node.type === "source" && (node.virtual || !node.filedIn || !tree.nodes.has(node.filedIn)))
-    return null;
-  if (node.type !== "source" && node.id !== tree.rootId && node.parentId === null) return null;
+  // Every source is in the library.
+  if (node.type === "source") return node.virtual ? null : [tree.rootId, tree.libraryId, node.id];
+  if (node.id !== tree.rootId && node.parentId === null) return null;
   return [...hierarchyAncestors(tree, node).map((a) => a.id), node.id];
 }
 
@@ -290,6 +675,8 @@ export interface FocusGraph {
   edges: GraphEdge[];
   /** From the root down to the active item. */
   branch: string[];
+  /** The line of the layout: the branch, continued below the active item by the trail. */
+  line: string[];
   activeId: string;
 }
 
@@ -300,11 +687,16 @@ export interface FocusGraph {
  */
 export function focusGraph(
   derived: Derived,
-  focusId: string,
   path: readonly string[],
   indexes: ReadonlyMap<string, SourceIndexNode | null>,
+  options: GraphOptions & { trail?: ReadonlyMap<string, string> } = {},
 ): FocusGraph {
-  const full = buildGraph(derived, focusId, new Set(path), indexes);
+  const trail = options.trail ?? new Map<string, string>();
+  const graphOptions: GraphOptions = {
+    ...options,
+    keep: new Set([...path, ...(options.keep ?? [])]),
+  };
+  const full = buildGraph(derived, new Set(path), indexes, graphOptions);
   const byId = new Map(full.items.map((i) => [i.id, i]));
   const branch = [full.items[0]!.id];
   if (path[0] === branch[0]) {
@@ -324,7 +716,7 @@ export function focusGraph(
   );
   const shown = new Set(items.map((i) => i.id));
   const edges = full.edges.filter((e) => shown.has(e.source) && shown.has(e.target));
-  return { items, edges, branch, activeId };
+  return { items, edges, branch, line: alignedBranch(items, activeId, trail), activeId };
 }
 
 export interface Size {
@@ -484,146 +876,4 @@ export function layoutTree(
     });
   }
   return positions;
-}
-
-/** The messages of the discussion mode around one page (see `talkGraph`). */
-export interface TalkGraph {
-  /** The messages shown (the page itself is not among them). */
-  items: GraphItem[];
-  edges: GraphEdge[];
-  /** From the page down to the active message (the page alone when it is the active one). */
-  branch: string[];
-  /** The branch, continued below the active message by the answers last visited (or newest). */
-  line: string[];
-  activeId: string;
-}
-
-/** The conversations of a page: those started from it (or about it); the root has the others. */
-export function conversationsOf(derived: Derived, nodeId: string): DiscussionEntry[] {
-  const own = derived.discussionsByNode.get(nodeId) ?? [];
-  const loose =
-    nodeId === derived.tree.rootId
-      ? derived.discussions.filter((d) => !d.meta.about && !d.meta.scope_node)
-      : [];
-  return [...own, ...loose].filter((d) => derived.threads.has(d.path));
-}
-
-/** The page a conversation is held under in the discussion mode. */
-export function conversationPage(derived: Derived, entry: DiscussionEntry): string {
-  const id = entry.meta.about ?? entry.meta.scope_node;
-  return id && derived.tree.nodes.has(id) ? id : derived.tree.rootId;
-}
-
-/**
- * The discussion mode of the graph around a page: its conversations as one tree of messages
- * under it — each conversation started by a message answering the page, each message answered
- * by the messages that reply to it, from the oldest to the newest. Shown: the branch from the
- * page down to the active message (`wanted`, else the page), the other answers to the message
- * it answers, its own answers, and below it the conversation followed down through the answers
- * last visited (`trail`), else the newest ones. `pending`: Eugenia's answer being written.
- */
-export function talkGraph(
-  derived: Derived,
-  nodeId: string,
-  wanted: string | undefined,
-  trail: ReadonlyMap<string, string>,
-  pending: GraphMessage | null = null,
-): TalkGraph {
-  const all: GraphItem[] = [];
-  const conversations = conversationsOf(derived, nodeId).slice().reverse();
-  for (const entry of conversations) {
-    const thread = derived.threads.get(entry.path)!;
-    const messages = pending?.conversation === entry.path ? [...thread, pending.data] : thread;
-    for (const m of messages) {
-      all.push({
-        id: messageGraphId(entry.path, m.id),
-        kind: "message",
-        title: truncate(markdownToText(m.content).split("\n")[0] ?? "", 90) || "…",
-        parentId: m.parent ? messageGraphId(entry.path, m.parent) : nodeId,
-        depth: 0,
-        childCount: 0,
-        expandable: false,
-        expanded: false,
-        message: {
-          conversation: entry.path,
-          kind: entry.meta.kind,
-          data: m,
-          ...(pending && m === pending.data ? { pending: true } : {}),
-        },
-      });
-    }
-  }
-  const byId = new Map(all.map((i) => [i.id, i]));
-  const children = new Map<string, GraphItem[]>();
-  for (const item of all) {
-    children.set(item.parentId!, [...(children.get(item.parentId!) ?? []), item]);
-  }
-  const kidsOf = (id: string): GraphItem[] => children.get(id) ?? [];
-  // Depths, from the page down.
-  const depthOf = (item: GraphItem): number => {
-    let depth = 1;
-    for (let at = byId.get(item.parentId!); at && depth <= all.length; at = byId.get(at.parentId!))
-      depth++;
-    return depth;
-  };
-  for (const item of all) {
-    item.depth = depthOf(item);
-    item.childCount = kidsOf(item.id).length;
-    item.expandable = item.childCount > 0;
-  }
-
-  const activeId = wanted && byId.has(wanted) ? wanted : nodeId;
-  const branch: string[] = [];
-  for (let at: string | undefined = activeId; at && at !== nodeId; at = byId.get(at)?.parentId!)
-    branch.unshift(at);
-  branch.unshift(nodeId);
-  const continuation: string[] = [];
-  for (let at = activeId; ;) {
-    const kids = kidsOf(at);
-    const next = kids.find((k) => k.id === trail.get(at)) ?? kids.at(-1);
-    if (!next || continuation.length > all.length) break;
-    continuation.push(next.id);
-    at = next.id;
-  }
-  const parentOfActive = byId.get(activeId)?.parentId ?? null;
-  const shown = new Set<string>([...branch, ...continuation]);
-  for (const item of all) {
-    if (item.parentId === activeId || (parentOfActive !== null && item.parentId === parentOfActive))
-      shown.add(item.id);
-  }
-  shown.delete(nodeId);
-  const items = all.filter((i) => shown.has(i.id));
-  for (const item of items) item.expanded = kidsOf(item.id).some((k) => shown.has(k.id));
-  const edges = items.map((i) => ({
-    id: `${i.parentId}->${i.id}`,
-    source: i.parentId!,
-    target: i.id,
-  }));
-  return { items, edges, branch, line: [...branch, ...continuation], activeId };
-}
-
-/**
- * Positions (top left corner) of the discussion mode: a tree from top to bottom — the page at the
- * top, at (0, 0) the middle of its top edge; one row per depth, as high as its highest card; the
- * line (the branch and its continuation) straight down, the other answers on both sides. The
- * same layout as `layoutTree`, turned a quarter.
- */
-export function layoutTalk(
-  nodeId: string,
-  items: readonly Pick<GraphItem, "id" | "parentId" | "depth">[],
-  size: (id: string) => Size,
-  options: { rowGap?: number; columnGap?: number; line?: readonly string[] } = {},
-): Map<string, Point> {
-  const turned = (id: string): Size => {
-    const s = size(id);
-    return { width: s.height, height: s.width };
-  };
-  const positions = layoutTree([{ id: nodeId, parentId: null, depth: 0 }, ...items], turned, {
-    columnGap: options.rowGap ?? 36,
-    rowGap: options.columnGap ?? 20,
-    line: options.line ?? [],
-  });
-  const out = new Map<string, Point>();
-  for (const [id, p] of positions) out.set(id, { x: p.y, y: p.x });
-  return out;
 }

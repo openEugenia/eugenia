@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { installFakeGitHub } from "./fakes.ts";
-import { demoRepos, sidebar } from "./fixtures.ts";
+import { demoRepos, showSideTree, sidebar } from "./fixtures.ts";
+
+test.beforeEach(async ({ page }) => showSideTree(page));
 
 test.describe("public reading (anonymous)", () => {
   test("shows the public part of the wiki, without private content", async ({ page }) => {

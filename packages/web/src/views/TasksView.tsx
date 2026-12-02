@@ -127,7 +127,7 @@ export function TasksView() {
       ? [
           {
             id: CUSTOM_INDEX_PRESET,
-            label: settings.ai.indexing?.model ?? "Another model",
+            label: settings.ai.models.indexing?.model ?? "Another model",
             description: "",
           },
         ]

@@ -1,11 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
+  FAKE_TRANSCRIPT,
   installFakeClaude,
   installFakeGitHub,
   installFakeMistral,
   type FakeRepo,
 } from "./fakes.ts";
-import { browse, demoRepos, saveSettings, sidebar, TOKEN } from "./fixtures.ts";
+import { browse, demoRepos, saveSettings, showSideTree, sidebar, TOKEN } from "./fixtures.ts";
+
+test.beforeEach(async ({ page }) => showSideTree(page));
 
 async function openOwner(
   page: Page,
@@ -53,21 +56,34 @@ test.describe("owner", () => {
         .filter({ has: page.locator(".graph-card__title", { hasText: title }) });
     /** Clicks a card, the whole graph shown first (the active card is shown at 100%). */
     const pick = async (title: string | RegExp) => {
-      await page.getByRole("button", { name: "Show everything" }).click();
-      await card(title).click();
+      // (A click while the view moves may miss: again, until the card is the active one.)
+      await expect(async () => {
+        await page.getByRole("button", { name: "Show everything" }).click();
+        await card(title).click();
+        await expect(card(title).locator(".graph-card.is-selected")).toHaveCount(1, {
+          timeout: 2000,
+        });
+      }).toPass();
     };
     /** The window over the graph: the page of a card, or an activity. */
     const sheet = page.locator("dialog.modal--sheet[open]");
-    /** Opens the page of the active card (from its button). */
+    /** Opens the page of a card (a double click). */
     const open = async (title: string | RegExp) => {
-      await card(title)
-        .getByRole("button", { name: /^Open the page of / })
-        .click();
+      await card(title).locator(".graph-card__title").dblclick();
       return sheet;
     };
-    // The focus is selected: its content, but no action — they are all on its page.
-    await expect(card(/^Demo wiki$/).locator(".graph-card__description")).toBeVisible();
+    // The focus is selected: what matters about it — one description, of the knowledge of the
+    // wiki —, its input and the button of its commands; every other action is on its page.
+    const root = card(/^Demo wiki$/);
+    await expect(root.locator(".graph-card__description")).toHaveCount(1);
+    await expect(root.locator(".graph-card__description")).toContainText("This is my wiki");
+    await expect(root).not.toContainText("Welcome to this demo wiki");
+    await expect(root.getByRole("textbox")).toBeVisible();
+    await expect(root.getByRole("button", { name: "Commands" })).toBeVisible();
+    await expect(root.getByRole("button", { name: /Quiz me|Discussions|Ask|Page/ })).toHaveCount(0);
     await expect(graph.getByRole("link", { name: "Edit", exact: true })).toHaveCount(0);
+    // The library, right under the root.
+    await expect(card(/^Library$/)).toContainText("4 sources");
     let window = await open(/^Demo wiki$/);
     await expect(window.getByRole("heading", { name: "Page · Demo wiki", level: 2 })).toBeVisible();
     await expect(window.getByRole("link", { name: "Edit", exact: true })).toBeVisible();
@@ -89,16 +105,25 @@ test.describe("owner", () => {
     await expect(card(/^Lilith$/).locator(".knowledge")).toContainText(
       "female demon of Jewish tradition",
     );
-    // The answers given in the quizzes are in the flashcards: how many on the card, the latest
-    // ones once it is active, all of them on its page with Eugenia's feedback.
+    // The answers given in the quizzes extend the flashcards: how many on the card, each one a
+    // card under it, Eugenia's feedback once it is active; all of them on its page.
     const flashcard = card(/^What is the name of the female demon/);
     await expect(flashcard.locator(".graph-card__summary")).toContainText("1 answer · last 30%");
     await pick(/^What is the name of the female demon/);
-    await expect(flashcard.locator(".quiz-answer")).toContainText("I think it is Lilita the Pita");
+    const answer = graph.locator(".react-flow__node:has(.graph-card--answer)");
+    await expect(answer).toHaveCount(1);
+    await expect(answer).toContainText("I think it is Lilita the Pita");
+    await expect(answer).toContainText("30%");
     await page.keyboard.press("Space");
     await expect(sheet.locator(".quiz-answer")).toContainText("I think it is Lilita the Pita");
     await expect(sheet.locator(".quiz-answer")).toContainText("The answer is incorrect");
     await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await page.keyboard.press("ArrowRight");
+    await expect(answer.locator(".graph-card.is-selected")).toContainText(
+      "The answer is incorrect",
+    );
+    await expect(page).toHaveURL(/&at=answer:/);
     // …and the quizzes have no card of their own.
     await pick(/^Religion and beliefs$/);
     await expect(card(/^Quiz — /)).toHaveCount(0);
@@ -114,26 +139,33 @@ test.describe("owner", () => {
       graph.locator(".react-flow__node:has(.graph-card.is-selected) .graph-card__title"),
     ).toHaveText("Lilith");
 
-    // A source shows the parts of its index; the page of a part proposes its knowledge, added in
-    // one click to the category of the source.
-    await page.goto("?repo=alice/eugenia-wiki&view=/graph&root=01M6BSZRC0GMZD0N3KYADANR5K");
-    await expect(page.getByRole("heading", { name: "Astronomy", level: 1 })).toBeVisible();
-    await pick("Wikipedia: Black Moon Lilith");
-    await pick("Mean and true Black Moon");
-    // Its actions are on its page: the card has its input and its "Page" button.
+    // A source, in the library, shows the parts of its index; the page of a part proposes its
+    // knowledge, added in one click to the category of the source.
+    await page.goto("?repo=alice/eugenia-wiki&at=01M6G9KPP03D31H8CGR4EZWQ50");
     await expect(
-      card("Mean and true Black Moon").getByRole("button", { name: "Add it to my wiki" }),
+      graph.locator(".react-flow__node:has(.graph-card.is-selected) .graph-card__title"),
+    ).toHaveText("Wikipedia: Black Moon Lilith");
+    await expect(card(/^Library$/)).toBeVisible();
+    await pick(/^Mean and true Black Moon$/);
+    // Its actions are on its page: the card has its input and its commands.
+    await expect(
+      card(/^Mean and true Black Moon$/).getByRole("button", { name: "Add it to my wiki" }),
     ).toHaveCount(0);
     await expect(
-      card("Mean and true Black Moon").getByRole("button", { name: /^Open the page of / }),
+      card(/^Mean and true Black Moon$/).getByRole("button", { name: "Commands" }),
     ).toBeVisible();
-    window = await open("Mean and true Black Moon");
+    window = await open(/^Mean and true Black Moon$/);
     await window.getByRole("button", { name: "Add it to my wiki" }).click();
     await expect(page.getByText("1 knowledge item added to your wiki.")).toBeVisible();
     expect(repos.privateRepo.log()[0]).toBe(
       'Knowledge "Difference between mean and true Black Moon", from "Wikipedia: Black Moon Lilith"',
     );
     await page.keyboard.press("Escape");
+    // (A graph of a branch, of an earlier version: the graph, that branch active.)
+    await page.goto("?repo=alice/eugenia-wiki&view=/graph&root=01M6BSZRC0GMZD0N3KYADANR5K");
+    await expect(page).toHaveURL(/\?repo=alice\/eugenia-wiki&at=01M6BSZRC0GMZD0N3KYADANR5K$/);
+    await expect(page.getByRole("heading", { name: "Demo wiki", level: 1 })).toBeVisible();
+    await expect(page.getByRole("link", { name: /^Up to "/ })).toHaveCount(0);
     await pick(/^Astronomy$/);
     await expect(card("Difference between mean and true Black Moon")).toBeVisible();
 
@@ -159,21 +191,28 @@ test.describe("owner", () => {
     await page.keyboard.press("Enter");
     const results = page.getByRole("dialog", { name: "Search" });
     await expect(results.getByRole("link", { name: /^Lilith/ }).first()).toBeVisible();
-    await expect(page).toHaveURL(
-      /\?repo=alice\/eugenia-wiki&view=\/graph&root=[^&]+&at=[^&]+&open=\/search%3Fq%3DLilith$/,
-    );
+    await expect(page).toHaveURL(/\?repo=alice\/eugenia-wiki&at=[^&]+&open=\/search%3Fq%3DLilith$/);
     await results.getByRole("button", { name: "Back to the graph" }).click();
     await expect(results).toBeHidden();
     await expect(page).toHaveURL(url);
 
-    // The side tree is optional, and stays hidden once hidden.
+    // No legend, no overview: the cards say what they are.
+    await expect(page.locator(".graph-legend")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Overview" })).toHaveCount(0);
+
+    // The side tree is optional, and stays hidden once hidden…
     await page.getByRole("button", { name: "Hide the side tree" }).click();
     await expect(sidebar(page)).toBeHidden();
     await page.reload();
-    await expect(page.getByRole("heading", { name: "Astronomy", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Demo wiki", level: 1 })).toBeVisible();
     await expect(sidebar(page)).toBeHidden();
     await page.getByRole("button", { name: "Show the side tree" }).click();
     await expect(sidebar(page)).toBeVisible();
+    // …and hidden at first: the graph is enough.
+    await page.evaluate(() => localStorage.removeItem("eugenia:sidebar"));
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Demo wiki", level: 1 })).toBeVisible();
+    await expect(sidebar(page)).toBeHidden();
   });
 
   test("moves through the graph with the keyboard, the active card centered at its real size", async ({
@@ -376,7 +415,8 @@ test.describe("owner", () => {
       .click();
     await expect(sheet).toHaveCount(0);
     await expect(title).toHaveText("Wikipedia: Lilith");
-    await expect(card(/^Religion and beliefs$/)).toHaveCount(1);
+    // (Every source is in the library, under the root.)
+    await expect(card(/^Library$/)).toHaveCount(1);
 
     // Its page, over the graph.
     await page.keyboard.press("Space");
@@ -494,9 +534,12 @@ test.describe("owner", () => {
       ".react-flow__node:has(.graph-card.is-selected) .graph-card__title",
     );
     const pick = async (name: RegExp) => {
-      await page.getByRole("button", { name: "Show everything" }).click();
-      await card(name).click();
-      await expect(title).toHaveText(name);
+      // (A click while the view moves may miss: again, until the card is the active one.)
+      await expect(async () => {
+        await page.getByRole("button", { name: "Show everything" }).click();
+        await card(name).click();
+        await expect(title).toHaveText(name, { timeout: 2000 });
+      }).toPass();
     };
     const sheet = page.locator("dialog.modal--sheet[open]");
     const back = () => sheet.getByRole("button", { name: "Back to the graph" }).click();
@@ -520,37 +563,45 @@ test.describe("owner", () => {
     await expect(root).toHaveValue("A draft");
     await root.fill("");
 
-    // A page: Enter writes to Eugenia under it — the discussion mode, the message and her answer
-    // under the page; back in the graph, the conversation is a card under the page.
+    // A page: Enter writes to Eugenia about it — a conversation under the page, the message, then
+    // her answer under it, in the same graph.
     await pick(/^Religion and beliefs$/);
     await pick(/^Lilith$/);
     const lilith = card(/^Lilith$/).getByRole("textbox", { name: "Write to Eugenia about Lilith" });
     await lilith.fill("Who is Lilith?");
     await lilith.press("Enter");
     await page.getByRole("button", { name: "Understood, send" }).click();
-    await expect(graph).toHaveClass(/is-talking/);
     await expect(graph.locator(".message-card--user").last()).toContainText("Who is Lilith?");
     await expect(graph.locator(".message-card--eugenia").last()).toContainText(
       "Lilith is a demon of Jewish tradition.",
     );
-    await page.keyboard.press("Escape");
-    await expect(graph).not.toHaveClass(/is-talking/);
-    await expect(title).toHaveText("Lilith");
+    // The page, its conversation and its messages on one branch, from left to right.
     await expect(card(/^Who is Lilith\?$/)).toBeVisible();
-    // …and the card offers to continue it.
-    await expect(
-      card(/^Lilith$/).getByRole("button", { name: /^Continue “Who is Lilith/ }),
-    ).toBeVisible();
+    const left = async (locator: ReturnType<typeof card>) => (await locator.boundingBox())!.x;
+    await expect
+      .poll(async () => (await left(card(/^Who is Lilith\?$/))) - (await left(card(/^Lilith$/))))
+      .toBeGreaterThan(0);
+    // Under the page, its discussions are folded: a logo and their number; D unfolds them.
+    await pick(/^Lilith$/);
+    const discussions = graph.locator(".react-flow__node:has(.graph-card--group)", {
+      hasText: "2 discussions",
+    });
+    await expect(discussions).toBeVisible();
+    await expect(card(/^Who is Lilith\?$/)).toHaveCount(0);
+    await page.locator(".react-flow__node:has(.graph-card.is-selected)").focus();
+    await page.keyboard.press("d");
+    await expect(card(/^Who is Lilith\?$/)).toBeVisible();
 
-    // A flashcard: the input takes the answer, judged at once in the card, recorded with it.
+    // A flashcard: the input takes the answer, judged at once, recorded, and shown under it.
     await pick(/^What is the name of the female demon/);
     const flashcard = card(/^What is the name of the female demon/);
     await flashcard.getByRole("textbox", { name: /^Your answer to / }).fill("Lilith");
     await flashcard.getByRole("textbox", { name: /^Your answer to / }).press("Enter");
-    const judged = flashcard.getByRole("status", { name: "Your answer, judged" });
+    const judged = graph.locator(".graph-card--answer.is-selected");
     await expect(judged).toContainText("60%");
     await expect(judged).toContainText("Very good, that is the expected answer.");
-    await expect(flashcard.locator(".quiz-answer").first()).toContainText("Lilith");
+    await expect(judged.locator(".graph-card__title")).toHaveText("Lilith");
+    await expect(graph.locator(".graph-card--answer")).toHaveCount(2);
     // Saved with the other discussions, within a minute.
     await page.clock.fastForward(61_000);
     await expect.poll(() => repos.privateRepo.log()[0]).toBe("Discussions");
@@ -559,10 +610,14 @@ test.describe("owner", () => {
       .find((p) => p.startsWith("discussions/") && p.includes("quiz-lilith"))!;
     expect(repos.privateRepo.read(quiz)).toContain('"role": "feedback", "score": 0.6');
 
-    // A category: its quiz in one click, started at once.
+    // A category: its quiz from the button of its commands, started at once.
     await pick(/^Religion and beliefs$/);
     const religion = card(/^Religion and beliefs$/);
-    await religion.getByRole("button", { name: /^Quiz me · 3 cards/ }).click();
+    await religion.getByRole("button", { name: "Commands" }).click();
+    await religion
+      .getByRole("listbox", { name: "Commands" })
+      .getByRole("option", { name: /^\/quiz Review the 3 flashcards/ })
+      .click();
     await expect(
       sheet.getByRole("heading", { name: "Quiz · Religion and beliefs", level: 2 }),
     ).toBeVisible();
@@ -577,7 +632,18 @@ test.describe("owner", () => {
     await input.focus();
     await page.keyboard.type("/");
     const commands = religion.getByRole("listbox", { name: "Commands" });
-    for (const name of ["/quiz", "/discuss", "/ask", "/note", "/extract", "/edit", "/page"]) {
+    for (const name of [
+      "/quiz",
+      "/ask",
+      "/note",
+      "/import",
+      "/source",
+      "/category",
+      "/knowledge",
+      "/extract",
+      "/edit",
+      "/page",
+    ]) {
       await expect(commands.getByRole("option", { name: new RegExp(`^${name}`) })).toBeVisible();
     }
     await page.keyboard.type("no");
@@ -614,14 +680,23 @@ test.describe("owner", () => {
       data.setData("text/plain", pasted);
       el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
     }, text);
-    await religion.getByRole("button", { name: "Extract its knowledge" }).click();
+    // (The card grows with the text and the offer, and moves to its new place first.)
+    const offer = religion.getByRole("button", { name: "Extract its knowledge" });
+    await expect
+      .poll(async () => {
+        const before = JSON.stringify(await offer.boundingBox());
+        await page.waitForTimeout(300);
+        return before === JSON.stringify(await offer.boundingBox());
+      })
+      .toBe(true);
+    await offer.click();
     await expect(
       sheet.getByRole("heading", { name: "Extract knowledge · Religion and beliefs", level: 2 }),
     ).toBeVisible();
     await expect(sheet.getByLabel("Text", { exact: true })).toHaveValue(text);
   });
 
-  test("talks under a page: the discussion mode, a tree of messages, one file each, saved every minute", async ({
+  test("converses in the extension of a page: a tree of messages, one file each, saved every minute", async ({
     page,
   }) => {
     await page.clock.install();
@@ -638,36 +713,52 @@ test.describe("owner", () => {
       ".react-flow__node:has(.graph-card.is-selected) .graph-card__title",
     );
     const pick = async (name: RegExp) => {
-      await page.getByRole("button", { name: "Show everything" }).click();
-      await card(name).click();
-      await expect(title).toHaveText(name);
+      // (A click while the view moves may miss: again, until the card is the active one.)
+      await expect(async () => {
+        await page.getByRole("button", { name: "Show everything" }).click();
+        await card(name).click();
+        await expect(title).toHaveText(name, { timeout: 2000 });
+      }).toPass();
     };
     const message = (text: string | RegExp) =>
       graph.locator(".react-flow__node:has(.message-card)").filter({ hasText: text });
     const active = graph.locator(".react-flow__node:has(.message-card.is-selected)");
+    const left = async (m: ReturnType<typeof message>) => (await m.boundingBox())!.x;
+    const top = async (m: ReturnType<typeof message>) => (await m.boundingBox())!.y;
 
-    // D: the page forward, the rest of the graph blurred behind; its conversation of the demo
-    // (one file, the earlier format) hangs under it, a chain of messages, from top to bottom.
+    /** The discussions of the active page, unfolded (D), then one of them. */
+    const discussion = async (name: RegExp) => {
+      await page.locator(".react-flow__node:has(.graph-card.is-selected)").focus();
+      await page.keyboard.press("d");
+      await pick(name);
+    };
+    // A discussion in the discussions of its page, followed by its messages (the conversation of
+    // the demo, one file of the earlier format), one level at a time, from left to right.
     await pick(/^Religion and beliefs$/);
     await pick(/^Lilith$/);
-    await page.keyboard.press("d");
-    await expect(graph).toHaveClass(/is-talking/);
-    await expect(page.getByLabel("Discussion mode")).toContainText("Discussions on Lilith");
-    await expect(page).toHaveURL(new RegExp(`&talk=${lilith}$`));
-    await expect(graph.locator(".react-flow__node.is-background").first()).toBeAttached();
+    await discussion(/^Lilith and the Black Moon$/);
+    await expect(graph.locator(".is-talking, .talk-banner")).toHaveCount(0);
     const question = message("What is the link between Lilith and the Black Moon?");
     const answer = message(/In astrology, the "Black Moon"/);
     const thanks = message("Thanks, I will keep the distinction");
-    for (const m of [question, answer, thanks]) await expect(m).toBeVisible();
-    const top = async (m: typeof question) => (await m.boundingBox())!.y;
-    await expect.poll(async () => (await top(answer)) - (await top(question))).toBeGreaterThan(0);
-    await expect.poll(async () => (await top(thanks)) - (await top(answer))).toBeGreaterThan(0);
-    // The arrow keys go down the messages, and up again.
-    await page.keyboard.press("ArrowDown");
+    await expect(question).toBeVisible();
+    // Only the children of the active card.
+    await expect(answer).toHaveCount(0);
+    // The arrow keys go along the messages, and back.
+    await page.keyboard.press("ArrowRight");
     await expect(active).toContainText("What is the link");
-    await page.keyboard.press("ArrowDown");
+    await expect(answer).toBeVisible();
+    await expect(thanks).toHaveCount(0);
+    await expect.poll(async () => (await left(answer)) - (await left(question))).toBeGreaterThan(0);
+    await page.keyboard.press("ArrowRight");
     await expect(active).toContainText("In astrology");
+    await expect(thanks).toBeVisible();
+    await expect.poll(async () => (await left(thanks)) - (await left(answer))).toBeGreaterThan(0);
     await expect(page).toHaveURL(/&at=message:/);
+    // The whole thread stays grey, like its discussion.
+    const accent = (m: typeof question) =>
+      m.locator(".message-card").evaluate((el) => getComputedStyle(el).borderLeftColor);
+    expect(await accent(answer)).toBe(await accent(thanks));
 
     // A reply under Eugenia's answer: a branch beside "Thanks…", and Eugenia answers it.
     await active
@@ -677,27 +768,32 @@ test.describe("owner", () => {
     await page.getByRole("button", { name: "Understood, send" }).click();
     await expect(message("In the legends, Lilith refuses")).toBeVisible();
     await expect(active).toContainText("In the legends, Lilith refuses");
-    // Up to the reply: the other answer to Eugenia's message ("Thanks…") beside it.
-    await page.keyboard.press("ArrowUp");
+    // Back to the reply: the other answer to Eugenia's message ("Thanks…") above or below it.
+    await page.keyboard.press("ArrowLeft");
     await expect(active).toContainText("And in the legends?");
     const reply = message("And in the legends?");
     await expect(thanks).toBeVisible();
     // (Once the cards have moved to their place.)
     await expect
-      .poll(async () => Math.abs((await top(reply)) - (await top(thanks))))
+      .poll(async () => Math.abs((await left(reply)) - (await left(thanks))))
       .toBeLessThan(2);
-    // Another answer of Eugenia to the same question, beside hers.
-    await active.getByRole("button", { name: "Ask Eugenia again" }).click();
+    await expect
+      .poll(async () => Math.abs((await top(reply)) - (await top(thanks))))
+      .toBeGreaterThan(20);
+    // Another answer of Eugenia to the same message, beside hers: a command.
+    const input = active.getByRole("textbox", { name: "Reply to this message" });
+    await input.fill("/ag");
+    await input.press("Enter");
     await expect(message("In the legends, Lilith refuses")).toHaveCount(2);
 
     // On the page itself: a new conversation, under it.
-    for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowUp");
-    await expect(title).toHaveText("Lilith");
+    await pick(/^Lilith$/);
     await page.keyboard.press("Enter");
     await page.keyboard.type("Who wrote the Alphabet of Ben Sira?");
     await page.keyboard.press("Enter");
     await expect(message("Who wrote the Alphabet of Ben Sira?")).toBeVisible();
     await expect(message("In the legends, Lilith refuses")).toHaveCount(1);
+    await expect(card(/^Who wrote the Alphabet of Ben Sira\?$/)).toBeVisible();
 
     // Nothing saved yet; within a minute, every message is, one file each.
     expect(repos.privateRepo.log()[0]).not.toBe("Discussions");
@@ -722,16 +818,103 @@ test.describe("owner", () => {
     expect(started).toHaveLength(3);
     expect(read(started.find((p) => p.endsWith("/index.md"))!)).toContain(`about: ${lilith}`);
 
-    // Back (or Escape): the graph again, the page active, its conversations as cards.
-    await page.goBack();
-    await expect(graph).not.toHaveClass(/is-talking/);
-    await expect(title).toHaveText("Lilith");
-    await expect(card(/^Who wrote the Alphabet of Ben Sira\?$/)).toBeVisible();
     // The window of a conversation shows one of its branches, and offers the others.
-    await pick(/^Lilith and the Black Moon$/);
+    await pick(/^Lilith$/);
+    await discussion(/^Lilith and the Black Moon$/);
     await page.keyboard.press("Space");
     const sheet = page.locator("dialog.modal--sheet[open]");
     await expect(sheet).toContainText("This conversation branches (3 branches)");
+  });
+
+  test("folds the sources and the discussions of a card, shows what an index proposes, moves and deletes", async ({
+    page,
+  }) => {
+    const repos = await demoRepos();
+    await openOwner(page, repos);
+    const religion = "01M6B8TE80FWZWZ9A13320JP2Z";
+    const graph = page.locator(".graph-canvas");
+    const card = (title: RegExp) =>
+      graph
+        .locator(".react-flow__node")
+        .filter({ has: page.locator(".graph-card__title", { hasText: title }) });
+    const title = graph.locator(
+      ".react-flow__node:has(.graph-card.is-selected) .graph-card__title",
+    );
+    const pick = async (name: RegExp) => {
+      // (A click while the view moves may miss: again, until the card is the active one.)
+      await expect(async () => {
+        await page.getByRole("button", { name: "Show everything" }).click();
+        await card(name).click();
+        await expect(title).toHaveText(name, { timeout: 2000 });
+      }).toPass();
+    };
+    const groups = graph.locator(".react-flow__node:has(.graph-card--group)");
+    const top = async (l: ReturnType<typeof card>) => (await l.boundingBox())!.y;
+
+    // A category: its sources folded above its sub-elements, its discussions below.
+    await pick(/^Religion and beliefs$/);
+    const sources = groups.filter({ hasText: "2 sources" });
+    await expect(sources).toBeVisible();
+    await expect.poll(() => top(sources)).toBeLessThan(await top(card(/^Lilith$/)));
+    // Each sub-element tells what it holds: a logo and a number for each kind.
+    await expect(card(/^Lilith$/).getByLabel("2 flashcards", { exact: true })).toBeVisible();
+    await expect(card(/^Lilith$/).getByLabel(/^\d+ sources?$/)).toBeVisible();
+    // S unfolds the sources: each one with its whole tree, the parts of its index.
+    await expect(card(/^Article on Lilith$/)).toHaveCount(0);
+    await page.locator(".react-flow__node:has(.graph-card.is-selected)").focus();
+    await page.keyboard.press("s");
+    await expect(card(/^Article on Lilith$/)).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`&at=sources:${religion}$`));
+    await pick(/^Wikipedia: Lilith$/);
+    await expect(page).toHaveURL(new RegExp(`&at=sources:${religion}~01`));
+    // (Its index, read there as in the library.)
+    await expect(card(/^Wikipedia: Lilith$/)).toContainText("originating from Mesopotamian");
+    await expect(card(/^Religion and beliefs$/)).toBeVisible();
+    await expect(card(/^Library$/)).toHaveCount(0);
+    await page.reload();
+    await expect(title).toHaveText("Wikipedia: Lilith");
+
+    // The knowledge an index proposes, under the part that proposes it, its flashcard under it:
+    // added to the wiki in one click.
+    await page.goto("?repo=alice/eugenia-wiki&at=01M6G9KPP03D31H8CGR4EZWQ50");
+    await pick(/^Mean and true Black Moon$/);
+    const proposal = card(/^Difference between mean and true Black Moon$/);
+    await expect(proposal).toContainText("To add, with its flashcard");
+    await pick(/^Difference between mean and true Black Moon$/);
+    await expect(proposal).toContainText("averaged orbit");
+    await expect(
+      card(/^What is the difference between the mean and true Black Moon\?$/),
+    ).toContainText("Flashcard to add");
+    await proposal.getByRole("button", { name: "Add it to my wiki" }).click();
+    await expect(page.getByText("1 knowledge item added to your wiki.")).toBeVisible();
+    await expect(proposal).toContainText("This knowledge is in your wiki.");
+    expect(repos.privateRepo.log()[0]).toBe(
+      'Knowledge "Difference between mean and true Black Moon", from "Wikipedia: Black Moon Lilith"',
+    );
+
+    // /move: the destination chosen in a window, then confirmed.
+    await page.goto("?repo=alice/eugenia-wiki&at=01M6B5CJM0EDQQYQ3XR5ZN1ACK");
+    await pick(/^History$/);
+    const input = card(/^History$/).getByRole("textbox");
+    await input.fill("/move");
+    await input.press("Enter");
+    const picker = page.getByRole("dialog", { name: 'Move "History" under…' });
+    await picker.getByLabel("Page title").fill("Philosophy");
+    await picker.getByRole("option", { name: /^Philosophy and thought/ }).click();
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    await expect(page.getByText("Page moved (waiting to be saved).")).toBeVisible();
+    await expect(title).toHaveText("History");
+    await expect(card(/^Philosophy and thought$/)).toBeVisible();
+    // /delete: confirmed; its parent becomes the active card.
+    await input.fill("/delete");
+    await input.press("Enter");
+    await page
+      .getByRole("dialog", { name: "Delete the page" })
+      .getByRole("button", { name: "Delete" })
+      .click();
+    await expect(page.getByText("Page deleted (waiting to be saved).")).toBeVisible();
+    await expect(title).toHaveText("Philosophy and thought");
+    await expect(card(/^History$/)).toHaveCount(0);
   });
 
   test("without an AI, the input of a card saves a note, and a flashcard is graded by the user", async ({
@@ -746,8 +929,14 @@ test.describe("owner", () => {
         .locator(".react-flow__node")
         .filter({ has: page.locator(".graph-card__title", { hasText: title }) });
     const pick = async (name: RegExp) => {
-      await page.getByRole("button", { name: "Show everything" }).click();
-      await card(name).click();
+      // (A click while the view moves may miss: again, until the card is the active one.)
+      await expect(async () => {
+        await page.getByRole("button", { name: "Show everything" }).click();
+        await card(name).click();
+        await expect(card(name).locator(".graph-card.is-selected")).toHaveCount(1, {
+          timeout: 2000,
+        });
+      }).toPass();
     };
 
     // Enter saves a note on the page, at once: it is then a card under it.
@@ -758,6 +947,9 @@ test.describe("owner", () => {
     await note.fill("Read the Zohar");
     await note.press("Enter");
     await expect(page.getByText("Note saved on “Religion and beliefs”.")).toBeVisible();
+    // In the discussions of the page (D unfolds them).
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("d");
     await expect(card(/^Read the Zohar$/)).toBeVisible();
     // A conversation of one message: its folder, its index, the file of the message.
     await page.clock.fastForward(61_000);
@@ -781,12 +973,20 @@ test.describe("owner", () => {
     const grading = flashcard.getByRole("group", { name: "Grade your answer" });
     await expect(grading).toContainText("Expected answer");
     await grading.getByRole("button", { name: "1 — known" }).click();
-    await expect(flashcard.getByRole("status", { name: "Your answer, judged" })).toContainText(
-      "100%",
-    );
-    const latest = flashcard.locator(".quiz-answer").first();
+    // Recorded, and shown under the flashcard.
+    const latest = graph.locator(".graph-card--answer.is-selected");
+    await expect(latest).toContainText("100%");
     await expect(latest).toContainText("Lilith");
     await expect(latest).toContainText("self-assessment");
+
+    // "I don't know": a command shows the expected answer, to grade oneself.
+    await pick(/^What is the name of the female demon/);
+    const input = flashcard.getByRole("textbox", { name: /^Your answer to / });
+    await input.fill("/reveal");
+    await input.press("Enter");
+    await expect(flashcard.getByRole("group", { name: "Grade your answer" })).toContainText(
+      "Expected answer",
+    );
   });
 
   test("switches from the public repository to the private one", async ({ page }) => {
@@ -1293,7 +1493,16 @@ test.describe("Eugenia (simulated AI)", () => {
     await page.getByLabel("Mistral API key").fill("mistral-test");
     // The models of the indexing: Mistral Small without reasoning by default.
     await expect(page.getByLabel(/Mistral Small — without reasoning/)).toBeChecked();
+    // One key for every use: the conversations too, the search by meaning, the transcription.
+    await expect(page.getByLabel("Conversations and tasks").locator("option:checked")).toHaveText(
+      "Automatic — Mistral Medium (Mistral)",
+    );
+    await expect(
+      page.getByLabel("Transcription of recordings").locator("option:checked"),
+    ).toHaveText("Automatic — Voxtral Mini Transcribe (Mistral)");
     await page.getByRole("button", { name: "Save the settings" }).click();
+    // First AI configuration (Eugenia now talks with Mistral): question about private nodes.
+    await page.getByRole("button", { name: "No, use my provider" }).click();
     await expect(page.getByText("Settings saved.")).toBeVisible();
 
     await page.goto("?repo=alice/eugenia-wiki&view=/tasks");
@@ -1326,6 +1535,108 @@ test.describe("Eugenia (simulated AI)", () => {
     expect(
       repos.privateRepo.read("library/wikipedia-lilith/_index/_embeddings.json"),
     ).toBeDefined();
+  });
+
+  test("the library under the root: its quick search, the originals, a recording transcribed", async ({
+    page,
+  }) => {
+    const repos = await demoRepos();
+    const mistral = await installFakeMistral(page);
+    await openOwner(page, repos);
+    // A Mistral key: everything Eugenia does, the transcription of recordings included.
+    await page.goto("?repo=alice/eugenia-wiki&view=/settings");
+    await page.getByLabel("Mistral API key").fill("mistral-test");
+    await page.getByRole("button", { name: "Save the settings" }).click();
+    await page.getByRole("button", { name: "No, use my provider" }).click();
+    await expect(page.getByText("Settings saved.")).toBeVisible();
+    await page.goto("?repo=alice/eugenia-wiki");
+    const graph = page.locator(".graph-canvas");
+    const card = (title: RegExp) =>
+      graph
+        .locator(".react-flow__node")
+        .filter({ has: page.locator(".graph-card__title", { hasText: title }) });
+    const title = graph.locator(
+      ".react-flow__node:has(.graph-card.is-selected) .graph-card__title",
+    );
+    const pick = async (name: RegExp) => {
+      // (A click while the view moves may miss: again, until the card is the active one.)
+      await expect(async () => {
+        await page.getByRole("button", { name: "Show everything" }).click();
+        await card(name).click();
+        await expect(title).toHaveText(name, { timeout: 2000 });
+      }).toPass();
+    };
+    const sources = graph.locator(".react-flow__node:has(.graph-card--source)");
+
+    // The library, every source under it; its quick search keeps those it finds.
+    await pick(/^Library$/);
+    await expect(sources).toHaveCount(4);
+    const search = card(/^Library$/).getByRole("textbox", { name: "Search the library" });
+    await search.fill("black moon");
+    await expect(sources).toHaveCount(1);
+    await expect(card(/^Library$/)).toContainText("1 of 4 sources");
+    // Enter: the first source found, with the parts of its index and its original.
+    await search.press("Enter");
+    await expect(title).toHaveText("Wikipedia: Black Moon Lilith");
+    await expect(
+      graph.locator(".react-flow__node:has(.graph-card--section)").first(),
+    ).toBeVisible();
+    await expect(
+      card(/^Wikipedia: Black Moon Lilith$/).getByRole("link", { name: "en.wikipedia.org" }),
+    ).toHaveAttribute("href", "https://en.wikipedia.org/wiki/Black_Moon_Lilith");
+    // Back in the library: Escape clears the search.
+    await page.keyboard.press("ArrowLeft");
+    await expect(title).toHaveText("Library");
+    await search.focus();
+    await page.keyboard.press("Escape");
+    await expect(sources).toHaveCount(4);
+    // A source with its file: the file, within reach.
+    await pick(/^Article on Lilith$/);
+    await expect(
+      card(/^Article on Lilith$/).getByRole("button", { name: "article.pdf" }),
+    ).toBeVisible();
+    await expect(
+      card(/^Article on Lilith$/).getByRole("link", { name: "example.org" }),
+    ).toBeVisible();
+
+    // A recording added from the library: transcribed into plain text, kept beside its text,
+    // saved in one commit, then indexed like any other source.
+    await page.keyboard.press("ArrowLeft");
+    await expect(title).toHaveText("Library");
+    await card(/^Library$/)
+      .getByRole("button", { name: "Commands" })
+      .click();
+    const chooser = page.waitForEvent("filechooser");
+    await card(/^Library$/)
+      .getByRole("option", { name: /^\/import Add a recording, a PDF or a text/ })
+      .click();
+    await (
+      await chooser
+    ).setFiles({
+      name: "Lecture_on_Lilith.mp3",
+      mimeType: "audio/mpeg",
+      buffer: Buffer.from([0x49, 0x44, 0x33, 1, 2, 3, 4]),
+    });
+    // A private recording goes to Mistral: the warning, once.
+    await page.getByRole("button", { name: "Understood, send" }).click();
+    await expect(page.getByText('"Lecture on Lilith" is in your library.')).toBeVisible();
+    await expect(title).toHaveText("Lecture on Lilith");
+    const lecture = card(/^Lecture on Lilith$/);
+    await expect(lecture).toContainText("Audio");
+    await expect(lecture.getByRole("button", { name: "Listen to the recording" })).toBeVisible();
+    expect(mistral.transcriptions).toEqual([
+      { model: "voxtral-mini-latest", name: "Lecture_on_Lilith.mp3" },
+    ]);
+    expect(repos.privateRepo.log()).toContain("Source — Lecture on Lilith");
+    const page_ = repos.privateRepo.read("library/lecture-on-lilith/index.md")!;
+    expect(page_).toContain("kind: audio");
+    expect(page_).toContain("file: Lecture_on_Lilith.mp3");
+    expect(page_).toContain(FAKE_TRANSCRIPT);
+    expect(repos.privateRepo.paths()).toContain("library/lecture-on-lilith/Lecture_on_Lilith.mp3");
+    // Indexed in the background, from its text.
+    await expect(page.getByText('"Lecture on Lilith" is indexed.')).toBeVisible();
+    expect(mistral.chat.map((c) => c.title)).toContain("Lecture on Lilith");
+    await expect(lecture).toContainText("This lecture is about the Black Moon.");
   });
 
   test("reviews the knowledge proposed by the index, filed in the category of the source", async ({
@@ -1488,6 +1799,8 @@ test.describe("Eugenia (simulated AI)", () => {
     await page.goto("?repo=alice/eugenia-wiki&view=/settings");
     await page.getByLabel("Mistral API key").fill("mistral-test");
     await page.getByRole("button", { name: "Save the settings" }).click();
+    // A Mistral key is enough for Eugenia: the question about private nodes comes at once.
+    await page.getByRole("button", { name: "No, use my provider" }).click();
     await expect(page.getByText("Settings saved.")).toBeVisible();
 
     await page.goto("?repo=alice/eugenia-wiki&view=/search");
@@ -1497,8 +1810,7 @@ test.describe("Eugenia (simulated AI)", () => {
     await expect(page.getByText("0 / 23 elements indexed")).toBeVisible();
     await expect(page.getByText("23 elements to index")).toBeVisible();
     await page.getByRole("button", { name: "Index 23 elements" }).click();
-    // Private pages go to Mistral: same confirmations as for Eugenia.
-    await page.getByRole("button", { name: "No, use my provider" }).click();
+    // Private pages go to Mistral: same confirmation as for Eugenia.
     await page.getByRole("button", { name: "Understood, send" }).click();
     await expect(page.getByText("Changes saved to the repository.")).toBeVisible();
     await expect(page.getByText("23 / 23 elements indexed")).toBeVisible();

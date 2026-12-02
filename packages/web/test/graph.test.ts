@@ -7,22 +7,31 @@ import {
   gitBlobSha,
   isDiscussionPath,
   loadWiki,
+  parseDiscussion,
+  quizEvents,
   readSourceIndex,
+  threadOf,
   type SourceIndexNode,
 } from "@openeugenia/core";
 import {
   alignedBranch,
+  answerGraphId,
   branchTo,
   buildGraph,
   discussionGraphId,
+  discussionsOf,
   focusGraph,
   graphPath,
-  layoutTalk,
+  groupGraphId,
   layoutTree,
+  libraryChildren,
+  proposalGraphId,
+  readProposalGraphId,
+  sourcesOf,
   messageGraphId,
   pageRoute,
+  readAnswerGraphId,
   readMessageGraphId,
-  talkGraph,
   recordTrail,
   sectionGraphId,
 } from "../src/lib/graph.ts";
@@ -56,7 +65,18 @@ async function demo() {
     .filter((p) => isDiscussionPath(wiki.config, p))
     .map((path) => ({ path, meta: discussionMeta(source.get(path)!) }));
   const hierarchy = buildHierarchy(wiki.tree, discussions);
-  const derived = { tree: wiki.tree, hierarchy } as unknown as Derived;
+  // The messages of the conversations, the answers given in the quizzes.
+  const docs = discussions.map((d) => ({
+    path: d.path,
+    doc: parseDiscussion(source.get(d.path)!),
+  }));
+  const threads = new Map(
+    docs
+      .filter(({ doc }) => doc.fields.kind !== "quiz")
+      .map(({ path, doc }) => [path, threadOf(doc)]),
+  );
+  const events = docs.flatMap(({ path, doc }) => quizEvents(doc, path));
+  const derived = { tree: wiki.tree, hierarchy, threads, quizEvents: events } as unknown as Derived;
   const view = { config: wiki.config, tree: wiki.tree, files: wiki.files, readText };
   return { derived, view, tree: wiki.tree, hierarchy };
 }
@@ -68,37 +88,115 @@ describe("unified graph", async () => {
   const { derived, view, tree, hierarchy } = await demo();
   const root = tree.nodes.get(tree.rootId)!;
   const none = new Map<string, SourceIndexNode | null>();
+  const page = (title: string, type?: string) =>
+    [...tree.nodes.values()].find((n) => n.title === title && (!type || n.type === type))!;
+  /** Every item of the graph, every one of them unfolded. */
+  const everything = (indexes = none) => {
+    let expanded = new Set<string>();
+    let graph = buildGraph(derived, expanded, indexes);
+    for (let i = 0; i < 20; i++) {
+      const next = new Set(graph.items.map((item) => item.id));
+      if (next.size === expanded.size) break;
+      expanded = next;
+      graph = buildGraph(derived, expanded, indexes);
+    }
+    return graph;
+  };
 
-  it("shows the focus unfolded and its children folded", () => {
-    const { items, edges } = buildGraph(derived, tree.rootId, new Set(), none);
+  it("shows the root unfolded and its children folded: the library, the categories, the discussions", () => {
+    const { items, edges } = buildGraph(derived, new Set(), none);
     expect(items[0]).toMatchObject({ id: tree.rootId, depth: 0, expanded: true, parentId: null });
     const children = items.filter((i) => i.parentId === tree.rootId);
-    // Categories first, then the discussions placed at the root.
     expect(children.map((c) => c.kind)).toEqual([
+      "library",
       ...root.childIds.map(() => "category"),
-      ...(hierarchy.discussionsAt.get(tree.rootId) ?? []).map(() => "discussion"),
+      "group",
     ]);
+    expect(children[0]).toMatchObject({ id: tree.libraryId, title: "Library" });
+    // The discussions of the root, folded in a group of their own, below.
+    expect(children.at(-1)).toMatchObject({
+      id: groupGraphId("discussions", tree.rootId),
+      group: { kind: "discussions" },
+      childCount: discussionsOf(derived, tree.rootId).length,
+      expanded: false,
+    });
     expect(children.every((c) => !c.expanded && c.depth === 1)).toBe(true);
     // Only the links of the tree.
     expect(edges).toHaveLength(items.length - 1);
     expect(edges.every((e) => e.source === tree.rootId)).toBe(true);
   });
 
-  it("places the sources in their category and the discussions under their page", () => {
-    const religion = byTitle([...tree.nodes.values()], "Religion and beliefs")!;
-    const { items } = buildGraph(derived, religion.id, new Set(), none);
-    const sources = items.filter((i) => i.kind === "source").map((i) => i.title);
-    expect(sources).toEqual((hierarchy.sourcesAt.get(religion.id) ?? []).map((s) => s.title));
-    expect(sources.length).toBeGreaterThan(0);
-    // A discussion (not a quiz), under the page it is placed under.
+  it("folds the sources of an element above its sub-elements, its discussions below", () => {
+    const religion = page("Religion and beliefs");
+    const { items } = buildGraph(derived, new Set([religion.id]), none);
+    const children = items.filter((i) => i.parentId === religion.id);
+    const filed = hierarchy.sourcesAt.get(religion.id) ?? [];
+    expect(filed.length).toBeGreaterThan(0);
+    expect(children[0]).toMatchObject({
+      id: groupGraphId("sources", religion.id),
+      kind: "group",
+      group: { kind: "sources", owner: religion },
+      childCount: filed.length,
+    });
+    // Its sub-elements in the middle.
+    expect(children.slice(1, 1 + religion.childIds.length).map((c) => c.id)).toEqual(
+      religion.childIds,
+    );
+    // Unfolded, its sources — prefixed by their group, with their whole tree.
+    const group = groupGraphId("sources", religion.id);
+    const open = buildGraph(derived, new Set([religion.id, group]), none).items;
+    const sources = open.filter((i) => i.parentId === group);
+    expect(sources.map((i) => i.ref).sort()).toEqual(filed.map((n) => n.id).sort());
+    expect(sources.every((i) => i.kind === "source" && i.id === `${group}~${i.ref}`)).toBe(true);
+    const source = sources[0]!;
+    expect(graphPath(derived, source.id)).toEqual([tree.rootId, religion.id, group, source.id]);
+    expect(graphPath(derived, `${source.id}#a/b`)).toEqual([
+      tree.rootId,
+      religion.id,
+      group,
+      source.id,
+      `${group}~${source.ref}#a`,
+      `${group}~${source.ref}#a/b`,
+    ]);
+    // A source that is not filed there is not found there.
+    const other = libraryChildren(derived).find((n) => !filed.includes(n))!;
+    expect(graphPath(derived, `${group}~${other.id}`)).toBeNull();
+    // A knowledge item: the sources it cites.
+    const lilith = page("Lilith", "knowledge");
+    const cited = sourcesOf(derived, lilith);
+    expect(cited.length).toBeGreaterThan(0);
+    const under = buildGraph(derived, new Set([religion.id, lilith.id]), none).items;
+    expect(under.find((i) => i.parentId === lilith.id)).toMatchObject({
+      id: groupGraphId("sources", lilith.id),
+      childCount: cited.length,
+    });
+  });
+
+  it("places every source in the library and the discussions under their page, in a group", () => {
+    const { items } = buildGraph(derived, new Set([tree.libraryId]), none);
+    const sources = items.filter((i) => i.parentId === tree.libraryId);
+    const all = [...tree.nodes.values()].filter((n) => n.type === "source" && !n.virtual);
+    expect(sources.every((i) => i.kind === "source" && i.id === i.ref)).toBe(true);
+    expect(sources.map((i) => i.title)).toEqual(
+      all
+        .map((n) => n.title)
+        .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" })),
+    );
+    // A discussion (not a quiz), in the discussions of the page it is placed under.
     const [place, list] = [...hierarchy.discussionsAt].find(([, l]) =>
       l.some((d) => d.meta.kind !== "quiz"),
     )!;
     const entry = list.find((d) => d.meta.kind !== "quiz")!;
-    const under = buildGraph(derived, place, new Set(), none).items;
-    const discussion = under.find((i) => i.kind === "discussion")!;
+    const group = groupGraphId("discussions", place);
+    const placed = buildGraph(derived, new Set([...graphPath(derived, place)!, group]), none).items;
+    const discussion = placed.find((i) => i.kind === "discussion")!;
     expect(discussion.id).toBe(discussionGraphId(entry.path));
-    expect(discussion.parentId).toBe(place);
+    expect(discussion.parentId).toBe(group);
+    expect(graphPath(derived, discussion.id)).toEqual([
+      ...graphPath(derived, place)!,
+      group,
+      discussion.id,
+    ]);
   });
 
   it("leaves the quizzes out: the answers given are in the flashcards", () => {
@@ -108,8 +206,7 @@ describe("unified graph", async () => {
       ),
     );
     expect(quizzes.length).toBeGreaterThan(0);
-    const all = new Set([...tree.nodes.keys()]);
-    const { items } = buildGraph(derived, tree.rootId, all, none);
+    const { items } = everything();
     for (const path of quizzes) {
       expect(items.some((i) => i.id === discussionGraphId(path))).toBe(false);
       expect(graphPath(derived, discussionGraphId(path))).toBeNull();
@@ -118,9 +215,8 @@ describe("unified graph", async () => {
   });
 
   it("opens the page of each element", () => {
-    const source = byTitle([...tree.nodes.values()], "Wikipedia: Black Moon Lilith")!;
-    const all = new Set([...tree.nodes.keys()]);
-    const { items } = buildGraph(derived, tree.rootId, all, none);
+    const source = page("Wikipedia: Black Moon Lilith");
+    const { items } = everything();
     const discussion = items.find((i) => i.kind === "discussion")!;
     expect(pageRoute(items[0]!)).toEqual({ name: "node", id: tree.rootId });
     expect(pageRoute(discussion)).toEqual({
@@ -129,22 +225,78 @@ describe("unified graph", async () => {
     });
     const section = { id: sectionGraphId(source.id, "a/b"), source, section: { key: "a/b" } };
     expect(pageRoute(section as never)).toEqual({ name: "node", id: source.id, section: "a/b" });
+    expect(pageRoute(items.find((i) => i.kind === "library")!)).toEqual({ name: "library" });
+    // The sources of a category: the library, filtered; the discussions of a page: its page.
+    const religion = page("Religion and beliefs");
+    const groups = items.filter((i) => i.group?.owner.id === religion.id);
+    expect(groups.map(pageRoute)).toEqual([
+      { name: "library", category: religion.id },
+      ...(groups.length > 1 ? [{ name: "node", id: religion.id }] : []),
+    ]);
+    // An answer: the quiz it was given in.
+    const answer = items.find((i) => i.kind === "answer")!;
+    expect(pageRoute(answer)).toEqual({ name: "discussion", path: answer.answer!.source });
+  });
+
+  it("finds the sources of the library from a few words, the active one kept", () => {
+    const all = libraryChildren(derived);
+    expect(all.length).toBeGreaterThan(1);
+    const found = libraryChildren(derived, "black MOON");
+    expect(found.map((n) => n.title)).toEqual(
+      all.filter((n) => /black moon/i.test(n.title)).map((n) => n.title),
+    );
+    expect(found.length).toBeGreaterThan(0);
+    expect(found.length).toBeLessThan(all.length);
+    const other = all.find((n) => !found.includes(n))!;
+    expect(libraryChildren(derived, "zzz")).toEqual([]);
+    expect(libraryChildren(derived, "zzz", new Set([other.id]))).toEqual([other]);
+    const graph = focusGraph(derived, [tree.rootId, tree.libraryId], none, {
+      libraryQuery: "black moon",
+    });
+    expect(graph.items.filter((i) => i.parentId === tree.libraryId).map((i) => i.id)).toEqual(
+      found.map((n) => n.id),
+    );
+    // The source active stays, whatever the search.
+    const kept = focusGraph(derived, [tree.rootId, tree.libraryId, other.id], none, {
+      libraryQuery: "black moon",
+    });
+    expect(kept.activeId).toBe(other.id);
+  });
+
+  it("hangs the answers given to a flashcard under it, the latest first", () => {
+    const answered = [...new Set(derived.quizEvents.map((e) => e.card))];
+    expect(answered.length).toBeGreaterThan(0);
+    const card = tree.nodes.get(answered[0]!)!;
+    const events = derived.quizEvents
+      .filter((e) => e.card === card.id)
+      .sort((a, b) => a.at.localeCompare(b.at));
+    const branch = graphPath(derived, card.id)!;
+    const graph = focusGraph(derived, branch, none);
+    const answers = graph.items.filter((i) => i.parentId === card.id);
+    expect(answers.map((i) => i.kind)).toEqual(events.map(() => "answer"));
+    expect(answers.map((i) => i.answer!.at)).toEqual(events.map((e) => e.at).reverse());
+    expect(answers[0]!.id).toBe(answerGraphId(card.id, events.length - 1));
+    expect(readAnswerGraphId(answers[0]!.id)).toEqual({ card: card.id, n: events.length - 1 });
+    expect(graphPath(derived, answerGraphId(card.id, 0))).toEqual([
+      ...branch,
+      answerGraphId(card.id, 0),
+    ]);
+    expect(graphPath(derived, answerGraphId(card.id, events.length))).toBeNull();
+    expect(readAnswerGraphId(card.id)).toBeNull();
   });
 
   it("unfolds a knowledge item into its flashcards", () => {
-    const lilith = [...tree.nodes.values()].find(
-      (n) => n.type === "knowledge" && n.title === "Lilith",
-    )!;
-    const { items } = buildGraph(derived, lilith.parentId!, new Set([lilith.id]), none);
+    const lilith = page("Lilith", "knowledge");
+    const { items } = buildGraph(derived, new Set([lilith.parentId!, lilith.id]), none);
     const cards = items.filter((i) => i.parentId === lilith.id && i.kind === "flashcard");
     expect(cards).toHaveLength(lilith.childIds.length);
-    expect(cards[0]!.depth).toBe(2);
+    expect(cards[0]!.depth).toBe(3);
   });
 
-  it("shows the sections of an index once it is read", async () => {
-    const source = byTitle([...tree.nodes.values()], "Wikipedia: Black Moon Lilith")!;
-    const category = source.filedIn!;
-    const folded = buildGraph(derived, category, new Set([source.id]), none);
+  it("shows the parts of an index once it is read, and the knowledge it proposes to add", async () => {
+    const source = page("Wikipedia: Black Moon Lilith");
+    const expanded = new Set([tree.libraryId, source.id]);
+    const folded = buildGraph(derived, expanded, none);
     // Not read yet: unfoldable, without children.
     expect(folded.items.find((i) => i.id === source.id)).toMatchObject({
       expandable: true,
@@ -153,91 +305,120 @@ describe("unified graph", async () => {
     });
     const index = (await readSourceIndex(view, source))!;
     const indexes = new Map([[source.id, index.root]]);
-    const { items } = buildGraph(derived, category, new Set([source.id]), indexes);
+    const { items } = buildGraph(derived, expanded, indexes);
     const sections = items.filter((i) => i.kind === "section");
     expect(sections.map((s) => s.title)).toEqual(index.root.children.map((c) => c.name));
     expect(sections[0]!.id).toBe(sectionGraphId(source.id, index.root.children[0]!.key));
     expect(sections[0]!.source?.id).toBe(source.id);
-  });
-
-  it("falls back to the root for an unknown focus", () => {
-    const { items } = buildGraph(derived, "unknown", new Set(), none);
-    expect(items[0]!.id).toBe(tree.rootId);
+    // A part that proposes knowledge: each item under it, its flashcard under the item.
+    const proposing = (function find(node: SourceIndexNode): SourceIndexNode | undefined {
+      return node.knowledge.length > 0 ? node : node.children.map(find).find(Boolean);
+    })(index.root)!;
+    expect(proposing).toBeDefined();
+    const path = graphPath(derived, sectionGraphId(source.id, proposing.key))!;
+    const first = proposalGraphId(source.id, proposing.key, 0);
+    const open = buildGraph(derived, new Set([...path, first]), indexes).items;
+    const proposals = open.filter((i) => i.kind === "proposal");
+    expect(proposals.map((i) => i.title)).toEqual(proposing.knowledge.map((k) => k.title));
+    expect(proposals[0]).toMatchObject({
+      id: first,
+      parentId: proposing.key ? sectionGraphId(source.id, proposing.key) : source.id,
+      proposal: { source, key: proposing.key, n: 0, candidate: proposing.knowledge[0] },
+    });
+    const card = open.find((i) => i.parentId === first)!;
+    expect(card).toMatchObject({
+      id: proposalGraphId(source.id, proposing.key, 0, true),
+      kind: "proposed-card",
+      title: proposing.knowledge[0]!.question,
+    });
+    expect(graphPath(derived, card.id)).toEqual([...path, first, card.id]);
+    expect(readProposalGraphId(card.id)).toEqual({
+      source: source.id,
+      key: proposing.key,
+      n: 0,
+      card: true,
+    });
+    expect(readProposalGraphId(source.id)).toBeNull();
   });
 
   it("shows only the branch of the active item, its siblings and its children", () => {
-    const religion = byTitle([...tree.nodes.values()], "Religion and beliefs")!;
-    const lilith = [...tree.nodes.values()].find(
-      (n) => n.type === "knowledge" && n.title === "Lilith",
-    )!;
-    const graph = focusGraph(derived, tree.rootId, [tree.rootId, religion.id, lilith.id], none);
+    const religion = page("Religion and beliefs");
+    const lilith = page("Lilith", "knowledge");
+    const graph = focusGraph(derived, [tree.rootId, religion.id, lilith.id], none);
     expect(graph.activeId).toBe(lilith.id);
     expect(graph.branch).toEqual([tree.rootId, religion.id, lilith.id]);
     const ids = new Set(graph.items.map((i) => i.id));
-    // The siblings of the active item, its children…
-    const siblings = buildGraph(derived, religion.id, new Set(), none).items.filter(
+    // The siblings of the active item (with the groups of its parent), its children…
+    const siblings = buildGraph(derived, new Set([religion.id]), none).items.filter(
       (i) => i.parentId === religion.id,
     );
     expect(siblings.length).toBeGreaterThan(1);
     for (const s of siblings) expect(ids.has(s.id)).toBe(true);
     const children = graph.items.filter((i) => i.parentId === lilith.id);
-    expect(children.length).toBe(lilith.childIds.length + 1); // its flashcards and a discussion
+    // Its sources (folded), its flashcards, its discussions (folded).
+    expect(children.map((c) => c.kind)).toEqual([
+      "group",
+      ...lilith.childIds.map(() => "flashcard"),
+      "group",
+    ]);
     // …and nothing else: not the siblings of the items above it.
     expect(graph.items.filter((i) => i.parentId === tree.rootId).map((i) => i.id)).toEqual([
       religion.id,
     ]);
     expect(graph.items).toHaveLength(2 + siblings.length + children.length);
     expect(graph.edges).toHaveLength(graph.items.length - 1);
-    expect(graph.items.every((i) => i.id === graph.items[0]!.id || ids.has(i.parentId!))).toBe(
-      true,
-    );
   });
 
-  it("finds the branch of any element in the graph of the whole wiki", () => {
-    const religion = byTitle([...tree.nodes.values()], "Religion and beliefs")!;
-    const lilith = [...tree.nodes.values()].find(
-      (n) => n.type === "knowledge" && n.title === "Lilith",
-    )!;
+  it("finds the branch of any element in the graph", () => {
+    const religion = page("Religion and beliefs");
+    const lilith = page("Lilith", "knowledge");
     expect(graphPath(derived, lilith.id)).toEqual([tree.rootId, religion.id, lilith.id]);
     expect(graphPath(derived, tree.rootId)).toEqual([tree.rootId]);
-    // A source: under the category it is filed in; the parts of its index, from their key.
-    const source = byTitle([...tree.nodes.values()], "Wikipedia: Black Moon Lilith")!;
-    const category = graphPath(derived, source.filedIn!)!;
-    expect(graphPath(derived, source.id)).toEqual([...category, source.id]);
+    // A source: in the library; the parts of its index, from their key.
+    const source = page("Wikipedia: Black Moon Lilith");
+    const library = [tree.rootId, tree.libraryId];
+    expect(graphPath(derived, tree.libraryId)).toEqual(library);
+    expect(graphPath(derived, source.id)).toEqual([...library, source.id]);
     expect(graphPath(derived, sectionGraphId(source.id, "a/b"))).toEqual([
-      ...category,
+      ...library,
       source.id,
       sectionGraphId(source.id, "a"),
       sectionGraphId(source.id, "a/b"),
     ]);
-    // A discussion: under the page it is placed under.
-    const [path, place] = [...hierarchy.placeOf][0]!;
-    expect(graphPath(derived, discussionGraphId(path))).toEqual([
-      ...graphPath(derived, place)!,
-      discussionGraphId(path),
+    // The groups of an element; an empty group is not in the graph.
+    expect(graphPath(derived, groupGraphId("sources", religion.id))).toEqual([
+      tree.rootId,
+      religion.id,
+      groupGraphId("sources", religion.id),
     ]);
+    expect(graphPath(derived, groupGraphId("sources", tree.rootId))).toBeNull();
+    const history = page("History");
+    expect(graphPath(derived, groupGraphId("discussions", history.id))).toBeNull();
     // Each branch is one of the graph: shown when it is the active one.
-    for (const id of [lilith.id, source.id, discussionGraphId(path)]) {
+    const [path] = [...hierarchy.placeOf].find(([p]) =>
+      [...hierarchy.discussionsAt.values()].some((l) =>
+        l.some((d) => d.path === p && d.meta.kind !== "quiz"),
+      ),
+    )!;
+    const group = groupGraphId("sources", religion.id);
+    const filed = `${group}~${hierarchy.sourcesAt.get(religion.id)![0]!.id}`;
+    for (const id of [lilith.id, source.id, discussionGraphId(path), filed]) {
       const branch = graphPath(derived, id)!;
-      expect(focusGraph(derived, tree.rootId, branch, none).activeId).toBe(id);
+      expect(focusGraph(derived, branch, none).activeId).toBe(id);
     }
     expect(graphPath(derived, "unknown")).toBeNull();
     expect(graphPath(derived, discussionGraphId("nowhere.md"))).toBeNull();
   });
 
   it("stops the branch where it no longer matches the wiki", () => {
-    const religion = byTitle([...tree.nodes.values()], "Religion and beliefs")!;
-    const cut = focusGraph(derived, tree.rootId, [tree.rootId, religion.id, "gone", "x"], none);
+    const religion = page("Religion and beliefs");
+    const cut = focusGraph(derived, [tree.rootId, religion.id, "gone", "x"], none);
     expect(cut.activeId).toBe(religion.id);
-    // Another focus: its root is the active item.
-    const other = focusGraph(derived, religion.id, [tree.rootId, religion.id], none);
-    expect(other.branch).toEqual([religion.id]);
-    expect(other.items.filter((i) => i.parentId === religion.id).length).toBeGreaterThan(1);
+    expect(focusGraph(derived, ["elsewhere"], none).activeId).toBe(tree.rootId);
   });
 
   it("lays the whole demo wiki out without overlap", () => {
-    const all = new Set([...tree.nodes.keys()]);
-    const { items } = buildGraph(derived, tree.rootId, all, none);
+    const { items } = everything();
     expect(items.length).toBeGreaterThan(20);
     // The active item: the deepest one, selected (larger).
     const deepest = items.reduce((a, b) => (b.depth > a.depth ? b : a));
@@ -428,7 +609,7 @@ describe("branch of the active item", () => {
   });
 });
 
-describe("discussion mode", () => {
+describe("conversations", () => {
   // A page, two conversations: "a" (q → r1, r2; r1 → q2 → r3) and "b" (n).
   const at = (
     id: string,
@@ -458,15 +639,26 @@ describe("discussion mode", () => {
     path,
     meta: { id: path, kind: "discussion" as const, title: path, about: "P", messages: 1 },
   });
+  const page = { id: "P", type: "category", title: "P", childIds: [], parentId: null, tags: [] };
   const derived = {
-    tree: { rootId: "R", nodes: new Map() },
-    // From the newest to the oldest.
-    discussions: [entry("discussions/b/index.md"), entry("discussions/a/index.md")],
-    discussionsByNode: new Map([
-      ["P", [entry("discussions/b/index.md"), entry("discussions/a/index.md")]],
-    ]),
+    tree: { rootId: "P", libraryId: "L", nodes: new Map([["P", page]]) },
+    hierarchy: {
+      // From the newest to the oldest.
+      discussionsAt: new Map([
+        ["P", [entry("discussions/b/index.md"), entry("discussions/a/index.md")]],
+      ]),
+      placeOf: new Map([
+        ["discussions/a/index.md", "P"],
+        ["discussions/b/index.md", "P"],
+      ]),
+      sourcesAt: new Map(),
+    },
     threads,
+    quizEvents: [],
   } as unknown as Derived;
+  const none = new Map<string, SourceIndexNode | null>();
+  const group = groupGraphId("discussions", "P");
+  const conv = (path: string) => discussionGraphId(`discussions/${path}/index.md`);
   const id = (path: string, m: string) => messageGraphId(`discussions/${path}/index.md`, m);
 
   it("names a message in the graph by its conversation and itself", () => {
@@ -477,52 +669,65 @@ describe("discussion mode", () => {
     expect(readMessageGraphId("01ABC")).toBeNull();
   });
 
-  it("hangs the conversations under the page, each reply under the message it answers", () => {
-    const view = talkGraph(derived, "P", undefined, new Map());
-    // From the page: its conversations, the newest one followed down.
-    expect(view.activeId).toBe("P");
-    expect(view.items.filter((i) => i.parentId === "P").map((i) => i.id)).toEqual([
-      id("a", "q"),
-      id("b", "n"),
-    ]);
-    expect(view.line).toEqual(["P", id("b", "n")]);
-    // A message: its branch, the other answers to its message, its answers, and below it the
-    // conversation followed down (the newest answers).
-    const deep = talkGraph(derived, "P", id("a", "r1"), new Map());
-    expect(deep.branch).toEqual(["P", id("a", "q"), id("a", "r1")]);
-    expect(deep.line).toEqual(["P", id("a", "q"), id("a", "r1"), id("a", "q2"), id("a", "r3")]);
-    // (Not the other conversations: they are siblings of a message above the active one.)
-    expect(new Set(deep.items.map((i) => i.id))).toEqual(
-      new Set([id("a", "q"), id("a", "r1"), id("a", "r2"), id("a", "q2"), id("a", "r3")]),
+  it("follows each discussion by its messages, each reply under the message it answers", () => {
+    const { items } = buildGraph(
+      derived,
+      new Set([group, conv("a"), id("a", "q"), id("a", "r1")]),
+      none,
     );
-    expect(deep.items.find((i) => i.id === id("a", "q2"))!.depth).toBe(3);
-    // Eugenia's answer being written: under the message it answers, followed down.
-    const draft = { ...at("answering", "r3", "eugenia"), content: "Writ" };
-    const writing = talkGraph(derived, "P", id("a", "r3"), new Map(), {
-      conversation: "discussions/a/index.md",
-      kind: "discussion",
-      data: draft,
-      pending: true,
+    expect(items.filter((i) => i.parentId === "P").map((i) => i.id)).toEqual([group]);
+    expect(items.filter((i) => i.parentId === group).map((i) => i.id)).toEqual([
+      conv("b"),
+      conv("a"),
+    ]);
+    expect(items.filter((i) => i.parentId === conv("a")).map((i) => i.id)).toEqual([id("a", "q")]);
+    // Two answers to the question, side by side.
+    expect(items.filter((i) => i.parentId === id("a", "q")).map((i) => i.id)).toEqual([
+      id("a", "r1"),
+      id("a", "r2"),
+    ]);
+    expect(items.find((i) => i.id === id("a", "q2"))).toMatchObject({
+      kind: "message",
+      depth: 5,
+      title: "Message q2",
     });
-    expect(writing.line.at(-1)).toBe(id("a", "answering"));
-    expect(writing.items.find((i) => i.id === id("a", "answering"))!.message!.pending).toBe(true);
+    // The branch of a message, from the root down through its conversation.
+    expect(graphPath(derived, id("a", "q2"))).toEqual([
+      "P",
+      group,
+      conv("a"),
+      id("a", "q"),
+      id("a", "r1"),
+      id("a", "q2"),
+    ]);
+    expect(graphPath(derived, id("a", "nowhere"))).toBeNull();
   });
 
-  it("lays the messages out from top to bottom, the line straight down, the other answers beside", () => {
-    const view = talkGraph(derived, "P", id("a", "r1"), new Map());
-    const size = (key: string) =>
-      key === "P" ? { width: 352, height: 120 } : { width: 320, height: 100 };
-    const placed = layoutTalk("P", view.items, size, { line: view.line });
-    // The page at the top, the middle of its top edge at (0, 0).
-    expect(placed.get("P")).toEqual({ x: -176, y: 0 });
-    const middle = (key: string) => placed.get(key)!.x + size(key).width / 2;
-    for (const key of view.line) expect(middle(key)).toBe(0);
-    // Each row below the previous one.
-    const rows = view.line.map((key) => placed.get(key)!.y);
-    expect(rows).toEqual([...rows].sort((a, b) => a - b));
-    expect(new Set(rows).size).toBe(rows.length);
-    // The other answer to the question, beside the one on the line, on the same row.
-    expect(placed.get(id("a", "r2"))!.y).toBe(placed.get(id("a", "r1"))!.y);
-    expect(placed.get(id("a", "r2"))!.x).toBeGreaterThan(placed.get(id("a", "r1"))!.x);
+  it("shows only the children of the active message, as for any element", () => {
+    const graph = focusGraph(derived, ["P", group, conv("a"), id("a", "q")], none);
+    const shown = new Set(graph.items.map((i) => i.id));
+    expect(shown.has(id("a", "r1"))).toBe(true);
+    expect(shown.has(id("a", "r2"))).toBe(true);
+    // Not the messages further down.
+    expect(shown.has(id("a", "q2"))).toBe(false);
+    expect(graph.edges).toHaveLength(graph.items.length - 1);
+  });
+
+  it("writes Eugenia's answer under the message it answers, as it comes", () => {
+    const draft = { ...at("answering", "r3", "eugenia"), content: "Writ" };
+    const pending = {
+      conversation: "discussions/a/index.md",
+      kind: "discussion" as const,
+      data: draft,
+      pending: true,
+    };
+    const path = graphPath(derived, id("a", "answering"), pending)!;
+    expect(path.at(-2)).toBe(id("a", "r3"));
+    const writing = focusGraph(derived, path, none, { pending });
+    expect(writing.activeId).toBe(id("a", "answering"));
+    const card = writing.items.find((i) => i.id === id("a", "answering"))!;
+    expect(card.message!.pending).toBe(true);
+    expect(card.title).toBe("Writ");
+    expect(card.expandable).toBe(false);
   });
 });

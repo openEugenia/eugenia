@@ -38,17 +38,18 @@ describe("routes", () => {
     { name: "library", kind: "book", q: "Descartes" },
     { name: "library", category: "unfiled" },
     { name: "ask", id: "01ABC" },
-    { name: "graph", id: "01ABC" },
-    { name: "graph" },
     { name: "root", open: "/n/01ABC/edit" },
     { name: "root", open: "/search?q=black moon & co" },
-    { name: "graph", id: "01ABC", open: "/n/01ABC/new?type=knowledge" },
-    { name: "graph", open: "/library" },
+    { name: "root", at: "01ABC", open: "/n/01ABC/new?type=knowledge" },
+    { name: "root", open: "/library" },
+    { name: "root", at: "sources:01CAT~01SRC#a/b" },
+    { name: "root", at: "proposal:01SRC#a/b@2" },
     { name: "root", at: "01ABC" },
-    { name: "root", at: "message:discussions/x/index.md#01MSG", talk: "01ABC" },
+    { name: "root", at: "message:discussions/x/index.md#01MSG" },
+    { name: "root", at: "answer:01CARD#2" },
     { name: "root", at: "01SRC#origins/lilitu" },
     { name: "root", at: "discussion:discussions/2026-01-01-1000-x.md", open: "/n/01ABC/quiz" },
-    { name: "graph", id: "01CAT", at: "01ABC", open: "/n/01ABC" },
+    { name: "root", at: "discussions:01CAT" },
     { name: "dashboard" },
     { name: "search", q: "black moon" },
     { name: "settings" },
@@ -100,8 +101,8 @@ describe("routes", () => {
     expect(graphActivity({ name: "root", open: "/unknown" })).toBeNull();
     expect(graphActivity({ name: "root" })).toBeNull();
     // The page it is about.
-    expect(routeNodeId({ name: "graph", id: "01CAT", open: "/n/01ABC/edit" })).toBe("01ABC");
-    expect(routeNodeId({ name: "graph", id: "01CAT", open: "/library" })).toBe("01CAT");
+    expect(routeNodeId({ name: "root", open: "/n/01ABC/edit" })).toBe("01ABC");
+    expect(routeNodeId({ name: "root", open: "/library" })).toBeUndefined();
     expect(routeNodeId({ name: "root", open: "/n/01ABC/discuss" })).toBe("01ABC");
   });
 
@@ -109,15 +110,27 @@ describe("routes", () => {
     expect(
       urlOf(REPO, { name: "root", at: "01SRC#origins/lilitu", open: "/n/01SRC?s=origins" }),
     ).toBe("?repo=alice/wiki&at=01SRC%23origins/lilitu&open=/n/01SRC%3Fs%3Dorigins");
-    expect(urlOf(REPO, { name: "graph", id: "01CAT", at: "discussion:discussions/x.md" })).toBe(
-      "?repo=alice/wiki&view=/graph&root=01CAT&at=discussion:discussions/x.md",
+    expect(urlOf(REPO, { name: "root", at: "discussion:discussions/x.md" })).toBe(
+      "?repo=alice/wiki&at=discussion:discussions/x.md",
     );
-    // The page it is about: that of the activity, else of the active card, else the root.
-    expect(routeNodeId({ name: "graph", id: "01CAT", at: "01SRC#a/b" })).toBe("01SRC");
-    expect(routeNodeId({ name: "graph", id: "01CAT", at: "01ABC", open: "/library" })).toBe(
-      "01ABC",
-    );
-    expect(routeNodeId({ name: "graph", id: "01CAT", at: "discussion:x.md" })).toBe("01CAT");
+    // A graph of a branch, of an earlier version: the graph, that branch active.
+    expect(parseUrl("?repo=alice/wiki&view=/graph&root=01CAT")).toEqual({
+      name: "root",
+      at: "01CAT",
+    });
+    expect(parseUrl("?repo=alice/wiki&view=/graph&root=01CAT&at=01ABC")).toEqual({
+      name: "root",
+      at: "01ABC",
+    });
+    // The page it is about: that of the activity, else of the active card.
+    expect(routeNodeId({ name: "root", at: "01SRC#a/b" })).toBe("01SRC");
+    expect(routeNodeId({ name: "root", at: "01ABC", open: "/library" })).toBe("01ABC");
+    expect(routeNodeId({ name: "root", at: "discussion:x.md" })).toBeUndefined();
+    expect(routeNodeId({ name: "root", at: "sources:01CAT~01SRC#a/b" })).toBe("01SRC");
+    expect(routeNodeId({ name: "root", at: "proposal:01SRC#a@0" })).toBe("01SRC");
+    expect(routeNodeId({ name: "root", at: "discussions:01CAT" })).toBeUndefined();
+    // An answer to a flashcard: the flashcard.
+    expect(routeNodeId({ name: "root", at: "answer:01CARD#0" })).toBe("01CARD");
   });
 
   it("unknown route", () => {

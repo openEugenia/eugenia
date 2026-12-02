@@ -1205,24 +1205,11 @@ dialog.modal::backdrop {
   font-size: var(--oe-font-size-2xl);
   line-height: var(--oe-line-height-tight);
 }
-.graph-screen__title .breadcrumb {
-  margin: 0 0 var(--oe-space-1);
-}
 .graph-screen__tools {
   margin: 0;
 }
-.graph-screen__meta {
+.graph-screen__head > .graph-hint {
   flex-basis: 100%;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--oe-space-1) var(--oe-space-4);
-}
-.graph-legend {
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .graph-hint {
   display: inline-flex;
@@ -1244,43 +1231,38 @@ dialog.modal::backdrop {
 }
 
 /* Kinds of elements: a color each (validated palette), and slightly different shapes. */
-.graph-card--category,
-.graph-swatch--category {
+.graph-card--category {
   --graph-accent: var(--viz-series-1);
 }
-.graph-card--knowledge,
-.graph-swatch--knowledge {
+.graph-card--knowledge {
   --graph-accent: var(--viz-series-2);
 }
-.graph-card--flashcard,
-.graph-swatch--flashcard {
+.graph-card--flashcard {
   --graph-accent: var(--viz-series-3);
 }
-.graph-card--source,
-.graph-swatch--source {
+.graph-card--source {
   --graph-accent: var(--viz-series-4);
 }
-.graph-card--section,
-.graph-swatch--section {
+.graph-card--section {
   --graph-accent: color-mix(in srgb, var(--viz-series-4) 60%, var(--viz-muted));
 }
-.graph-card--discussion,
-.graph-swatch--discussion {
+.graph-card--discussion {
   --graph-accent: var(--viz-muted);
 }
-
-.graph-swatch {
-  width: 0.8rem;
-  height: 0.8rem;
-  border-radius: var(--oe-radius-sm);
-  background-color: color-mix(in srgb, var(--graph-accent) 22%, var(--oe-color-surface-raised));
-  border: 2px solid var(--graph-accent);
+.graph-card--library {
+  --graph-accent: var(--viz-series-4);
 }
-.graph-swatch--section {
-  border-style: dashed;
+.graph-card--answer {
+  --graph-accent: color-mix(in srgb, var(--viz-series-3) 60%, var(--viz-muted));
 }
-.graph-swatch--discussion {
-  border-radius: var(--oe-radius-full);
+.graph-card--proposal {
+  --graph-accent: var(--viz-series-2);
+}
+.graph-card--proposed-card {
+  --graph-accent: var(--viz-series-3);
+}
+.graph-card--group {
+  --graph-accent: var(--oe-color-border-strong);
 }
 
 /* xyflow elements, with the tokens of the charter. */
@@ -1381,11 +1363,74 @@ dialog.modal::backdrop {
 }
 /* Categories: folders, a little heavier; flashcards: smaller; sections of an index: dashed;
    discussions: rounded like a speech bubble. */
-.graph-card--category .graph-card__title {
+.graph-card--category .graph-card__title,
+.graph-card--library .graph-card__title {
   font-size: var(--oe-font-size-md);
 }
-.graph-card--flashcard:not(.is-selected) {
+.graph-card--flashcard:not(.is-selected),
+.graph-card--answer:not(.is-selected) {
   width: 13rem;
+}
+/* The library: the shelf of every source, drawn heavier. */
+.graph-card--library {
+  border-width: 2px;
+  border-left-width: 6px;
+  border-radius: var(--oe-radius-sm);
+}
+/* The sources and the discussions of an element: a folded group, its logo and its number. */
+.graph-card--group {
+  width: 11rem;
+  border-style: dashed;
+  border-left-width: var(--oe-border-width);
+  border-left-style: dashed;
+  background-color: var(--oe-color-surface);
+  box-shadow: none;
+}
+.graph-card--group.is-selected {
+  width: 18rem;
+}
+.graph-card--group .graph-card__title {
+  display: none;
+}
+/* Knowledge proposed by an index, and its flashcard: to add to the wiki, drawn dashed. */
+.graph-card--proposal,
+.graph-card--proposed-card {
+  border-style: dashed;
+  border-left-style: solid;
+  background-color: color-mix(in srgb, var(--graph-accent) 5%, var(--oe-color-surface-raised));
+}
+.graph-card--proposed-card:not(.is-selected) {
+  width: 13rem;
+}
+.graph-card__add {
+  align-self: flex-start;
+}
+/* What an element holds: a logo and a number for each kind. */
+.graph-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--oe-space-1) var(--oe-space-3);
+}
+.graph-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.graph-chip svg.lucide {
+  width: 0.9rem;
+  height: 0.9rem;
+}
+/* An answer given to a flashcard: a small bubble, its score in the head. */
+.graph-card--answer {
+  border-left-width: var(--oe-border-width);
+  border-radius: var(--oe-radius-lg);
+}
+.graph-card--answer .graph-card__title {
+  font-weight: var(--oe-font-weight-normal);
+  white-space: pre-wrap;
 }
 .graph-card--source {
   border-radius: var(--oe-radius-sm);
@@ -1489,24 +1534,25 @@ dialog.modal::backdrop {
 .graph-card__text p {
   margin: 0;
 }
-.graph-card__record {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: var(--oe-space-1) var(--oe-space-3);
-  margin: 0;
-  font-size: var(--oe-font-size-xs);
-}
-.graph-card__record dt {
-  color: var(--oe-color-text-muted);
-}
-.graph-card__record dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.graph-card__proposed {
+/* The original of a source: its address, its file, a recording played in the card. */
+.graph-card__original {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--oe-space-1);
+}
+.graph-card__original-link {
+  max-width: 100%;
+  padding-inline: var(--oe-space-2);
+  border: var(--oe-border-width) solid var(--oe-color-border);
+  border-radius: var(--oe-radius-full);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.graph-card__audio {
+  width: 100%;
+  height: 2.25rem;
 }
 .graph-actions__row {
   display: flex;
@@ -1526,13 +1572,6 @@ dialog.modal::backdrop {
   display: flex;
   flex-direction: column;
   gap: var(--oe-space-1);
-}
-/* The active card: its content to read, and its page. */
-.graph-card__open {
-  align-self: flex-start;
-}
-.graph-card__open .kbd {
-  margin-left: var(--oe-space-1);
 }
 /* Children not shown (only those of the active card are): how many. */
 .graph-card__more {
@@ -1561,51 +1600,20 @@ dialog.modal::backdrop {
   height: 0.95em;
 }
 
-/* The discussion mode: a page forward, its conversations under it, the graph blurred behind. */
-.graph-canvas.is-talking .react-flow__node.is-background {
-  filter: blur(3px) grayscale(0.4);
-  opacity: 0.35;
-  pointer-events: none;
-  transition:
-    filter 0.2s ease,
-    opacity 0.2s ease;
-}
-.graph-canvas.is-talking .graph-edge.is-background {
-  opacity: 0.15;
-}
-.graph-canvas .graph-edge--message .react-flow__edge-path {
-  stroke: var(--oe-color-border-strong);
-}
-.talk-banner {
-  display: flex;
-  align-items: center;
-  gap: var(--oe-space-2);
-  padding: var(--oe-space-1) var(--oe-space-2) var(--oe-space-1) var(--oe-space-3);
-  border: var(--oe-border-width) solid var(--oe-color-border);
-  border-radius: var(--oe-radius-full);
-  background-color: var(--oe-color-surface-raised);
-  box-shadow: var(--oe-shadow-md);
-  font-size: var(--oe-font-size-sm);
-}
-.talk-banner > svg.lucide {
-  width: 1rem;
-  height: 1rem;
-  color: var(--oe-color-primary);
-}
-.talk-banner .kbd {
-  margin-left: var(--oe-space-1);
-}
 /* A message: yours tinted, Eugenia's plain; the active one in full, with its reply. */
+/* The whole thread stays grey, like its discussion: yours a little darker. */
 .message-card {
-  --graph-accent: var(--oe-color-border-strong);
+  --graph-accent: var(--viz-muted);
   width: 20rem;
+  border-left-width: var(--oe-border-width);
+  border-radius: var(--oe-radius-lg);
 }
 .message-card--user {
-  --graph-accent: var(--oe-color-primary);
-  background-color: color-mix(in srgb, var(--oe-color-primary) 6%, var(--oe-color-surface-raised));
+  background-color: color-mix(in srgb, var(--viz-muted) 9%, var(--oe-color-surface-raised));
 }
-.message-card--eugenia {
-  --graph-accent: var(--viz-series-2);
+.graph-canvas .graph-edge--discussion.is-branch .react-flow__edge-path,
+.graph-canvas .graph-edge--message.is-branch .react-flow__edge-path {
+  stroke: var(--viz-muted);
 }
 .message-card.is-selected {
   width: 24rem;
@@ -1637,12 +1645,8 @@ dialog.modal::backdrop {
   cursor: auto;
   user-select: text;
 }
-/* Answers not shown: how many, under the card. */
-.graph-card__more.message-card__more {
-  top: auto;
-  right: 50%;
-  bottom: 0;
-  transform: translate(50%, 50%);
+.message-card__stop {
+  align-self: flex-start;
 }
 
 /* The input of the active card: to write to Eugenia about it, answer it, quiz it… */
@@ -1683,33 +1687,29 @@ dialog.modal::backdrop {
 .card-input__text::placeholder {
   color: var(--oe-color-text-muted);
 }
-.card-input__hint {
+/* The `/` button: the commands of the card, a slash in its input. */
+.card-input__slash {
+  flex: none;
+  align-self: center;
+  margin-left: calc(-1 * var(--oe-space-1));
+  font-family: var(--oe-font-mono);
+  font-size: var(--oe-font-size-md);
+  font-weight: var(--oe-font-weight-semibold);
   color: var(--oe-color-text-muted);
-  font-size: var(--oe-font-size-xs);
+}
+.card-input__slash[aria-expanded="true"] {
+  color: var(--oe-color-primary);
+}
+.card-input__slash--alone {
+  align-self: flex-start;
+  margin-left: 0;
+  border: var(--oe-border-width) solid var(--oe-color-border);
 }
 .card-input__row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--oe-space-1);
-}
-.card-input__action {
-  padding-inline: var(--oe-space-2);
-  border: var(--oe-border-width) solid var(--oe-color-border);
-  border-radius: var(--oe-radius-full);
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* A quiz due (the mastery below the reminder threshold): put forward. */
-.card-input__action.is-due {
-  border-color: var(--oe-color-warning);
-  background-color: color-mix(in srgb, var(--oe-color-warning) 12%, transparent);
-  color: var(--oe-color-text);
-}
-.card-input__reveal {
-  align-self: flex-start;
 }
 .card-input__commands {
   display: flex;
@@ -1740,8 +1740,25 @@ dialog.modal::backdrop {
 .card-input__command code {
   font-weight: var(--oe-font-weight-semibold);
 }
-.card-input__command[aria-selected="true"] {
+.card-input__command[aria-selected="true"],
+button.card-input__command:hover,
+button.card-input__command:focus-visible {
   background-color: var(--oe-color-primary-subtle);
+}
+/* A quiz due (the mastery below the reminder threshold): put forward. */
+.card-input__command.is-due code {
+  color: var(--oe-color-warning);
+}
+button.card-input__command {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.card-input__commands li {
+  list-style: none;
 }
 .card-input__offer,
 .card-input__result {
@@ -1799,22 +1816,12 @@ dialog.modal::backdrop {
   color: var(--oe-color-text-muted);
   font-size: var(--oe-font-size-sm);
 }
-.graph-card .quiz-answers {
-  margin-top: 0;
-  font-size: var(--oe-font-size-sm);
-}
-.graph-card .quiz-answer__text {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
-}
 
 @media (max-width: 900px) {
   .graph-screen__head {
     padding: var(--oe-space-2) var(--oe-space-4);
   }
-  .graph-screen__meta {
+  .graph-screen__head > .graph-hint {
     display: none;
   }
 }
@@ -2399,6 +2406,29 @@ dialog.modal::backdrop {
   padding: 0;
   display: grid;
   gap: var(--oe-space-1);
+}
+
+/* Settings: the other servers, folded; the model of each use, and its test. */
+.settings-more > summary {
+  cursor: pointer;
+  font-weight: var(--oe-font-weight-semibold);
+}
+.settings-more[open] > summary {
+  margin-bottom: var(--oe-space-3);
+}
+.settings-more .form-row {
+  margin-bottom: var(--oe-space-3);
+}
+.model-picker {
+  grid-template-columns: minmax(min(16rem, 100%), 2fr) repeat(
+      auto-fit,
+      minmax(min(10rem, 100%), 1fr)
+    );
+  align-items: end;
+  margin-block: var(--oe-space-3) var(--oe-space-1);
+}
+.model-picker__test {
+  justify-self: start;
 }
 
 .index-summary {

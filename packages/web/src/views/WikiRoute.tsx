@@ -116,8 +116,6 @@ export function WikiRoute({ route }: { route: Route }) {
       );
     case "ask":
       return <AskView {...(route.id ? { id: route.id } : {})} key={`ask-${route.id ?? ""}`} />;
-    case "graph":
-      return <GraphView {...(route.id ? { id: route.id } : {})} state={route} />;
     case "dashboard":
       return <DashboardView />;
     case "search":

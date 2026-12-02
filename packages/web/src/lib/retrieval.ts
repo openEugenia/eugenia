@@ -14,7 +14,7 @@ import { treeNavigator, type Candidate, type TreeNavigator } from "@openeugenia/
 import { useSettings } from "../store/settings.ts";
 import { useWiki } from "../store/wiki.ts";
 import { currentSemanticIndex, semanticSearch } from "./semantic.ts";
-import { hasEmbeddings } from "./settings.ts";
+import { embeddingModel, hasEmbeddings } from "./settings.ts";
 import type { Derived } from "./workspace.ts";
 
 /** Navigator over the common hierarchy: everything for the owner, the public part otherwise. */
@@ -66,7 +66,7 @@ export async function semanticCandidates(
 ): Promise<Candidate[]> {
   const settings = useSettings.getState().settings;
   if (!owner || !hasEmbeddings(settings) || !text.trim()) return [];
-  const index = await currentSemanticIndex(settings.ai.embeddings!.model!);
+  const index = await currentSemanticIndex(embeddingModel(settings)!);
   if (!index.items.some((i) => i.vector)) return [];
   const hits = await semanticSearch(index, text, options.signal, 60);
   return hits

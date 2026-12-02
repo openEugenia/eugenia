@@ -104,15 +104,6 @@ function readme(config: Pick<WikiConfig, "title" | "root" | "library" | "discuss
   ].join("\n");
 }
 
-const WELCOME = `Welcome to your personal wiki.
-
-The wiki gathers your **atomic knowledge**, organized in categories, and the **flashcards**
-you review it with. Each knowledge item points to the sources of your **library** it comes
-from. The categories below are starting points: rename them, delete them or add your own.
-
-Eugenia helps you extract knowledge from your sources, quick notes and discussions, describe
-each sub-wiki and review with quizzes.`;
-
 /** Files of a new wiki, ready to be committed. */
 export function scaffoldWiki(options: ScaffoldOptions): Map<string, string> {
   const now = options.now ?? new Date();
@@ -146,7 +137,8 @@ export function scaffoldWiki(options: ScaffoldOptions): Map<string, string> {
         updated: stamp,
       },
       extra: {},
-      body: WELCOME,
+      // Its description, written by Eugenia, sums up the knowledge of the wiki.
+      body: "",
     }),
   );
   const taken = new Set<string>();

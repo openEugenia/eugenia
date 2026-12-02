@@ -28,4 +28,5 @@ export * from "./tasks/categories.ts";
 export * from "./tasks/categorize.ts";
 export * from "./tasks/embed.ts";
 export * from "./tasks/index-source.ts";
+export * from "./tasks/transcribe.ts";
 export * from "./wiki.ts";

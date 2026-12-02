@@ -141,7 +141,9 @@ export async function summaryInputFor(
     path: ancestors(view.tree, nodeId).map((a) => a.title),
     children,
   };
-  const content = await pageText(view, node);
+  // The root is described from its categories only: its own text presents the wiki, not the
+  // knowledge it holds.
+  const content = nodeId === view.tree.rootId ? "" : await pageText(view, node);
   if (content) input.content = content;
   return input;
 }

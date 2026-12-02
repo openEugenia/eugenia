@@ -7,7 +7,14 @@ import type { AIProvider, TaskContext } from "@openeugenia/ai";
 import { useSettings } from "../store/settings.ts";
 import { confirmDialog } from "../store/ui.ts";
 import { useWiki } from "../store/wiki.ts";
-import { hasAI, indexingConfig } from "./settings.ts";
+import {
+  embeddingConfig,
+  hasAI,
+  indexingConfig,
+  localConfig,
+  mainConfig,
+  transcriptionConfig,
+} from "./settings.ts";
 
 /** Asks (once) whether private nodes should be kept for a local AI. */
 export async function ensurePrivacyChoice(): Promise<void> {
@@ -50,7 +57,7 @@ export interface EmbeddingAccess {
  */
 export async function embeddingAccess(sendsPrivate = false): Promise<EmbeddingAccess> {
   const { AIError, createProvider } = await import("@openeugenia/ai");
-  const config = useSettings.getState().settings.ai.embeddings;
+  const config = embeddingConfig(useSettings.getState().settings);
   if (!config?.model) {
     throw new AIError(
       "config",
@@ -119,11 +126,12 @@ export async function taskContext(
   }
   await ensurePrivacyChoice();
   const { settings } = useSettings.getState();
-  const ai = settings.ai;
+  const main = mainConfig(settings);
+  const local = localConfig(settings);
   const selection = {
-    main: ai.main ? createProvider(ai.main) : undefined,
-    local: ai.local ? createProvider(ai.local) : undefined,
-    localOnlyForPrivate: ai.localOnlyForPrivate === true,
+    main: main ? createProvider(main) : undefined,
+    local: local ? createProvider(local) : undefined,
+    localOnlyForPrivate: settings.ai.localOnlyForPrivate === true,
   };
   const { provider, sendsPrivateToRemote } = selectProvider(selection, involvesPrivate);
   if (sendsPrivateToRemote) await acknowledgeRemote(provider);
@@ -134,4 +142,32 @@ export async function taskContext(
     variables: { wiki_title: derived?.config.title ?? "my wiki" },
     ...(signal ? { signal } : {}),
   };
+}
+
+/**
+ * Provider of the transcription of recordings (Voxtral at Mistral by default). A private
+ * recording follows the "local AI for private content" rule: with a remote provider, it is
+ * refused.
+ */
+export async function transcriptionProvider(isPrivate: boolean): Promise<AIProvider> {
+  const { AIError, createProvider } = await import("@openeugenia/ai");
+  const config = transcriptionConfig(useSettings.getState().settings);
+  if (!config) {
+    throw new AIError(
+      "config",
+      "Transcription of recordings is not configured: add a Mistral key in the settings.",
+    );
+  }
+  const provider = createProvider(config);
+  if (isPrivate && !provider.info.local) {
+    await ensurePrivacyChoice();
+    if (useSettings.getState().settings.ai.localOnlyForPrivate === true) {
+      throw new AIError(
+        "privacy",
+        "This recording is private, and you keep private content for a local AI: it cannot be transcribed by a remote provider.",
+      );
+    }
+    await acknowledgeRemote(provider);
+  }
+  return provider;
 }

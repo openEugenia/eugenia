@@ -370,18 +370,18 @@ export function AppShell({ children, currentId }: { children: ReactNode; current
   const editable = useWiki((s) => canEdit(s));
   const route = useRoute();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  // On a wide screen, the side tree is optional: the graph is enough (remembered).
+  // On a wide screen, the side tree is optional and hidden at first: the graph is enough (the
+  // choice is remembered).
   const [sidebarHidden, setSidebarHidden] = useState(() => {
     try {
-      return localStorage.getItem(SIDEBAR_KEY) === "hidden";
+      return localStorage.getItem(SIDEBAR_KEY) !== "shown";
     } catch {
-      return false;
+      return true;
     }
   });
   useEffect(() => {
     try {
-      if (sidebarHidden) localStorage.setItem(SIDEBAR_KEY, "hidden");
-      else localStorage.removeItem(SIDEBAR_KEY);
+      localStorage.setItem(SIDEBAR_KEY, sidebarHidden ? "hidden" : "shown");
     } catch {
       // storage unavailable
     }

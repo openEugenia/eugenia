@@ -430,18 +430,25 @@ export async function installFakeClaude(
 export interface MistralCalls {
   embeddings: string[][];
   chat: { model: string; reasoning?: string; title: string }[];
+  /** Model and file name of each recording transcribed. */
+  transcriptions: { model: string; name: string }[];
 }
+
+/** What the fake Mistral hears in any recording. */
+export const FAKE_TRANSCRIPT =
+  "This lecture is about the Black Moon. In astrology, the apogee of the lunar orbit is called Lilith.";
 
 /**
  * Fake Mistral (`/v1/embeddings`): deterministic 64-dimension vector, bag of the stems (first 5
  * letters without accents) of the words of 4 letters or more. Two texts that share words are
- * therefore close, as with a real model on these simple examples.
+ * therefore close, as with a real model on these simple examples. `/v1/audio/transcriptions`:
+ * always the same transcript (`FAKE_TRANSCRIPT`).
  */
 export async function installFakeMistral(
   page: Page,
   options: { chatDelayMs?: number } = {},
 ): Promise<MistralCalls> {
-  const calls: MistralCalls = { embeddings: [], chat: [] };
+  const calls: MistralCalls = { embeddings: [], chat: [], transcriptions: [] };
   const embed = (text: string): number[] => {
     const vector = new Array<number>(64).fill(0);
     const words = text
@@ -465,6 +472,20 @@ export async function installFakeMistral(
       "access-control-allow-methods": "*",
     };
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    if (request.url().endsWith("/audio/transcriptions")) {
+      // A recording (a multipart form): what it says.
+      const form = (request.postDataBuffer() ?? Buffer.alloc(0)).toString("latin1");
+      calls.transcriptions.push({
+        model: /name="model"\r\n\r\n([^\r]*)/.exec(form)?.[1] ?? "",
+        name: /filename="([^"]*)"/.exec(form)?.[1] ?? "",
+      });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: cors,
+        body: JSON.stringify({ model: "voxtral-mini-latest", text: FAKE_TRANSCRIPT }),
+      });
+    }
     if (request.url().endsWith("/chat/completions")) {
       // Indexing of a source: a tree named after the source, with one section and knowledge.
       const body = JSON.parse(request.postData() ?? "{}") as {

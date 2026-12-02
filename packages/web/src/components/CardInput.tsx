@@ -1,12 +1,15 @@
 /**
  * The input of the active card of the graph (§9.2, view 0): what is written there goes to Eugenia
- * about that element. Enter does what is most natural for it — discuss a page, answer a
- * flashcard (judged at once, in the card), reply to a discussion; save a note without an AI; ask
- * a question for a reader —, the buttons below it do the rest (quiz, questions about the branch,
- * note, extraction), and so do its commands (`/quiz`, `/note`, `/ask`, `/discuss`, `/extract`,
- * `/edit`, `/page`), listed as soon as `/` is typed. A long text pasted into a category offers to
- * extract its knowledge. What is typed stays with the element until it is sent (a draft). The
- * activities open in the window over the graph, the message already sent.
+ * about that element. Enter does what is most natural for it — discuss a page (the conversation
+ * starts under it), answer a flashcard (judged at once, the answer added under it), reply to a
+ * discussion or under a message; save a note without an AI; ask a question for a reader; in the
+ * library, search its sources; in the discussions of a page, start a new one. Every other action
+ * is a command (`/quiz`, `/ask`, `/note`, `/extract`, `/import`, `/add`, `/review`, `/edit`,
+ * `/move`, `/delete`, `/page`…), listed as soon as `/` is typed — or by the `/`
+ * button beside the input, which then applies the command chosen to what is typed. A long text
+ * pasted into a category offers to extract its knowledge. What is typed stays with the element
+ * until it is sent (a draft). The activities open in the window over the graph, the message
+ * already sent.
  */
 import {
   useEffect,
@@ -18,19 +21,35 @@ import {
   type ReactNode,
 } from "react";
 import {
+  BookPlus,
+  CheckCheck,
   Eye,
+  FilePlus2,
+  FileUp,
+  FolderPlus,
   GraduationCap,
   Highlighter,
+  Layers,
   MessageCircleQuestion,
   MessageSquare,
-  MessagesSquare,
+  MoveRight,
   PanelTop,
   Pencil,
+  Plus,
+  RefreshCw,
   SendHorizontal,
   StickyNote,
+  Trash2,
 } from "lucide-react";
-import { flashcardsUnder, isCategory, knowledgeOf, type WikiNode } from "@openeugenia/core";
-import { conversationPage, conversationsOf, type GraphItem } from "../lib/graph.ts";
+import {
+  flashcardsUnder,
+  isCategory,
+  knowledgeOf,
+  newCandidates,
+  type WikiNode,
+} from "@openeugenia/core";
+import { addProposedKnowledge } from "../lib/indexing.ts";
+import { answerGraphId, answersOf, libraryChildren, type GraphItem } from "../lib/graph.ts";
 import type { Derived } from "../lib/workspace.ts";
 import { formatPercent, plural } from "../lib/format.ts";
 import { useDerived } from "../lib/hooks.ts";
@@ -50,31 +69,27 @@ import { useWiki } from "../store/wiki.ts";
 import { Spinner } from "./common.tsx";
 import { useGraph, type CardInputHandle } from "./GraphContext.ts";
 import { Markdown } from "./Markdown.tsx";
-import { scoreTone } from "./QuizAnswers.tsx";
 
 /** What Enter does with the text typed. */
-type Verb = "discuss" | "reply" | "answer" | "note" | "ask";
+type Verb = "discuss" | "reply" | "answer" | "note" | "ask" | "search";
 
-const VERBS: Record<Verb, { hint: string; send: string }> = {
-  discuss: { hint: "discuss", send: "Send" },
-  reply: { hint: "reply", send: "Reply" },
-  answer: { hint: "answer", send: "Answer" },
-  note: { hint: "save the note", send: "Save the note" },
-  ask: { hint: "ask", send: "Ask" },
+const SEND_LABELS: Record<Verb, string> = {
+  discuss: "Send",
+  reply: "Reply",
+  answer: "Answer",
+  note: "Save the note",
+  ask: "Ask",
+  search: "Go to the first source found",
 };
 
-/** An action of the input: a command (`/note`), and a button for some of them. */
+/** A command of the input (`/note`). */
 interface Action {
   command: string;
-  /** Its button. */
-  label: string;
   /** In the list of the commands. */
   description: string;
   icon: ReactNode;
-  /** What follows the command (or what is typed, for its button) goes with it. */
+  /** What follows the command (or what is typed, chosen from the button) goes with it. */
   takesText: boolean;
-  /** Shown as a button under the input. */
-  button: boolean;
   /** Put forward (a quiz due). */
   due?: boolean;
   run(text: string): void;
@@ -96,11 +111,13 @@ function short(title: string): string {
 function categoryOf(derived: Derived, item: GraphItem): WikiNode {
   const { tree, hierarchy } = derived;
   let node: WikiNode | undefined;
-  if (item.discussion) {
-    const place = hierarchy.placeOf.get(item.discussion.path);
+  const conversation = item.discussion?.path ?? item.message?.conversation;
+  if (conversation) {
+    const place = hierarchy.placeOf.get(conversation);
     node = place ? tree.nodes.get(place) : undefined;
   } else {
-    const page = item.source ?? item.node;
+    const page =
+      item.source ?? item.card ?? item.node ?? item.group?.owner ?? item.proposal?.source;
     node =
       page?.type === "source" ? (page.filedIn ? tree.nodes.get(page.filedIn) : undefined) : page;
   }
@@ -111,61 +128,94 @@ function categoryOf(derived: Derived, item: GraphItem): WikiNode {
 
 export function CardInput({ item }: { item: GraphItem }) {
   const derived = useDerived();
-  const { owner, editable, mastery, threshold, openActivity, openPage, input, talking, talk } =
-    useGraph();
+  const {
+    owner,
+    editable,
+    mastery,
+    threshold,
+    openActivity,
+    openPage,
+    input,
+    reveal,
+    discuss,
+    reply,
+    answerAgain,
+    answering,
+    libraryQuery,
+    setLibraryQuery,
+    importFile,
+    move,
+    remove,
+  } = useGraph();
   const ai = useSettings((s) => hasAI(s.settings));
   const workspace = useWiki((s) => s.workspace?.key ?? "");
   const draftKey = `${workspace}:${item.id}`;
-  const [text, setText] = useState(() => drafts.get(draftKey) ?? "");
+  const searching = item.kind === "library";
+  const [text, setText] = useState(() => (searching ? libraryQuery : (drafts.get(draftKey) ?? "")));
   // The list of the commands: its highlighted one; closed by Escape until the text changes.
   const [highlight, setHighlight] = useState(0);
   const [closed, setClosed] = useState(false);
+  // Every command listed (the `/` button), to apply to what is typed.
+  const [listAll, setListAll] = useState(false);
   const [offer, setOffer] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const answer = useRef<AnswerHandle | null>(null);
   const listId = useId();
 
-  const page = item.source ?? item.node;
-  const title = short(item.title);
   const tree = derived.tree;
+  const proposal = item.proposal;
+  const group = item.group;
+  const page =
+    item.kind === "library" || proposal
+      ? undefined
+      : (item.source ?? item.card ?? item.node ?? group?.owner);
+  // (A group speaks for the page it belongs to.)
+  const name = group ? group.owner.title : item.title;
+  const title = short(name);
+  /** Actions on the element itself (not on a group, a proposal or an answer). */
+  const own = !group && !proposal && item.kind !== "answer";
   const record = page?.type === "source" && !owner && !page.isPublic && !page.virtual;
   const scope = categoryOf(derived, item);
   const quizNode =
     item.kind === "category" || item.kind === "knowledge"
       ? item.node
-      : item.kind === "flashcard" && item.node
-        ? knowledgeOf(tree, item.node)
+      : (item.kind === "flashcard" || item.kind === "answer") && (item.node ?? item.card)
+        ? knowledgeOf(tree, (item.node ?? item.card)!)
         : undefined;
   const cards = quizNode ? flashcardsUnder(tree, quizNode.id).length : 0;
   const level = quizNode ? mastery.get(quizNode.id)?.value : undefined;
   const due = level !== undefined && level < threshold;
+  const conversation = item.discussion?.path ?? item.message?.conversation;
+  const pending = item.message?.pending === true;
 
-  const verb: Verb | null =
-    item.kind === "flashcard"
-      ? editable
-        ? "answer"
-        : ai
-          ? "ask"
-          : null
-      : item.kind === "discussion"
-        ? editable && ai
-          ? "reply"
-          : null
-        : editable
-          ? ai || talking === item.id
-            ? "discuss"
-            : "note"
+  const verb: Verb | null = searching
+    ? "search"
+    : item.kind === "answer" || pending || proposal || group?.kind === "sources"
+      ? null
+      : item.kind === "flashcard"
+        ? editable
+          ? "answer"
           : ai
             ? "ask"
-            : null;
-  // In the discussion mode, on its page: a new conversation about it.
-  const here = talking !== null && talking === page?.id;
+            : null
+        : conversation
+          ? editable
+            ? "reply"
+            : null
+          : editable
+            ? ai
+              ? "discuss"
+              : "note"
+            : ai
+              ? "ask"
+              : null;
 
   /** A question asked from an element that is not the category it is asked in names it. */
   const question = (typed: string): string =>
-    scope.id === item.id ? typed : `About “${item.title}”: ${typed}`;
+    scope.id === (page?.id ?? item.id) ? typed : `About “${name}”: ${typed}`;
   const note = async (typed: string): Promise<void> => {
     if (!page) return;
+    // With an AI, Eugenia answers the note right away (candidate knowledge, source leads).
     if (ai) {
       openActivity(
         { name: "discussion", about: page.id, kind: "note" },
@@ -173,7 +223,10 @@ export function CardInput({ item }: { item: GraphItem }) {
       );
       return;
     }
-    if (!typed) return;
+    if (!typed) {
+      toast("Write your note after /note.", "info");
+      return;
+    }
     try {
       await saveNote(page.id, typed);
       toast(`Note saved on “${page.title}”.`, "success");
@@ -181,148 +234,255 @@ export function CardInput({ item }: { item: GraphItem }) {
       toast(errorMessage(error), "error");
     }
   };
+  /** The category a new source or a file is filed in: this one (not the root). */
+  const category = item.kind === "category" ? item.node : group?.owner;
+  const fileIn =
+    category && isCategory(category) && category.id !== tree.rootId ? category.id : undefined;
+  /** Where sources are added from: the library, a category, the sources of a category. */
+  const shelf =
+    searching ||
+    item.kind === "category" ||
+    (group?.kind === "sources" && group.owner.type === "category");
 
   const actions: Action[] = [];
   if (owner && editable && quizNode && cards > 0)
     actions.push({
       command: "quiz",
-      label: `Quiz me · ${plural(cards, "card")}${level !== undefined ? ` · ${formatPercent(level)}` : ""}`,
-      description: `Review the flashcards of “${short(quizNode.title)}”`,
+      description: `Review the ${plural(cards, "flashcard")} of “${short(quizNode.title)}”${
+        level !== undefined ? ` (mastery ${formatPercent(level)})` : ""
+      }`,
       icon: <GraduationCap aria-hidden="true" />,
       takesText: false,
-      button: item.kind !== "flashcard",
       due,
       run: () => openActivity({ name: "quiz", id: quizNode.id }, { start: true }),
     });
-  if (editable && ai && page && item.kind !== "discussion")
+  if (editable && item.kind === "flashcard" && item.node)
+    actions.push({
+      command: "reveal",
+      description: "I don't know: show the answer, then grade yourself",
+      icon: <Eye aria-hidden="true" />,
+      takesText: false,
+      run: () => answer.current?.reveal(),
+    });
+  if (editable && ai && page && verb !== "discuss" && !conversation && own)
     actions.push({
       command: "discuss",
-      label: "Discuss",
       description: `Discuss “${title}” with Eugenia`,
       icon: <MessageSquare aria-hidden="true" />,
       takesText: true,
-      button: verb !== "discuss",
-      run: (typed) => talk(page.id, typed ? { text: typed } : {}),
+      run: (typed) =>
+        typed ? discuss(page.id, typed) : toast("Write your message after /discuss.", "info"),
     });
-  // The discussion mode: the conversations of the page, under it.
-  const conversations = page ? conversationsOf(derived, page.id) : [];
-  if (owner && page && !page.virtual && !here && item.kind !== "discussion")
+  if (editable && ai && item.message?.data.role === "user" && !answering)
     actions.push({
-      command: "talk",
-      label: conversations.length > 0 ? `Discussions · ${conversations.length}` : "Discussions",
-      description: `The conversations on “${title}”, under it (D)`,
-      icon: <MessagesSquare aria-hidden="true" />,
+      command: "again",
+      description: "Another answer of Eugenia to this message, beside the others",
+      icon: <RefreshCw aria-hidden="true" />,
       takesText: false,
-      button: true,
-      run: () => talk(page.id),
+      run: () => answerAgain(item),
     });
-  if (ai)
+  if (ai && !searching && own)
     actions.push({
       command: "ask",
-      label:
-        scope.id !== item.id
-          ? `Ask “${short(scope.title)}”`
-          : scope.id === tree.rootId
-            ? "Ask the wiki"
-            : "Ask the branch",
       description: `A question about the wiki, searched in “${short(scope.title)}”`,
       icon: <MessageCircleQuestion aria-hidden="true" />,
       takesText: true,
-      button: verb !== "ask" && item.kind === "category",
       run: (typed) =>
         openActivity(
           { name: "ask", id: scope.id },
           typed ? { message: question(typed) } : undefined,
         ),
     });
-  if (editable && page)
+  if (editable && page && verb !== "note" && !conversation && own)
     actions.push({
       command: "note",
-      label: "Note",
-      description: `A quick note on “${title}”`,
+      description: `A quick note on “${title}”, kept under it`,
       icon: <StickyNote aria-hidden="true" />,
       takesText: true,
-      button: verb !== "note",
       run: (typed) => void note(typed),
     });
-  if (editable && item.kind === "category" && item.node)
+  if (editable && proposal && newCandidates(tree, proposal.source.id, [proposal.candidate]).length)
     actions.push({
-      command: "extract",
-      label: "Extract",
-      description: "Extract the knowledge of a text into this category",
-      icon: <Highlighter aria-hidden="true" />,
-      takesText: true,
-      button: false,
-      run: (typed) =>
-        openActivity({ name: "extract", id: item.node!.id }, typed ? { text: typed } : undefined),
+      command: "add",
+      description: `Add “${short(proposal.candidate.title)}” and its flashcard to my wiki`,
+      icon: <Plus aria-hidden="true" />,
+      takesText: false,
+      run: () =>
+        void addProposedKnowledge(proposal.source.id, proposal.key, proposal.candidate.title)
+          .then((n) => toast(`${plural(n, "knowledge item")} added to your wiki.`, "success"))
+          .catch((error: unknown) => toast(errorMessage(error), "error")),
+    });
+  // The knowledge proposed by an index (a part of it), reviewed before it is added.
+  const reviewed = proposal
+    ? { source: proposal.source, key: proposal.key }
+    : item.kind === "section" && item.source && item.section
+      ? { source: item.source, key: item.section.key }
+      : item.kind === "source" && item.node?.sourceIndex?.root && !record
+        ? { source: item.node, key: "" }
+        : undefined;
+  if (editable && reviewed)
+    actions.push({
+      command: "review",
+      description: "Review the knowledge proposed here, then add it to my wiki",
+      icon: <CheckCheck aria-hidden="true" />,
+      takesText: false,
+      run: () =>
+        openActivity({ name: "extract", id: reviewed.source.id, index: reviewed.key || "." }),
+    });
+  if (editable && shelf)
+    actions.push({
+      command: "import",
+      description: `Add a recording, a PDF or a text to the library${
+        fileIn ? `, filed in “${title}”` : ""
+      } (a recording is transcribed)`,
+      icon: <FileUp aria-hidden="true" />,
+      takesText: false,
+      run: () => importFile(fileIn),
+    });
+  if (editable && shelf)
+    actions.push({
+      command: "source",
+      description: `A new source (a book, an article, a website…)${fileIn ? `, filed in “${title}”` : ""}`,
+      icon: <BookPlus aria-hidden="true" />,
+      takesText: false,
+      run: () =>
+        openActivity({
+          name: "new",
+          parentId: tree.libraryId,
+          type: "source",
+          ...(fileIn ? { category: fileIn } : {}),
+        }),
+    });
+  if (editable && item.kind === "category" && item.node)
+    actions.push(
+      {
+        command: "category",
+        description: `A new category in “${title}”`,
+        icon: <FolderPlus aria-hidden="true" />,
+        takesText: false,
+        run: () => openActivity({ name: "new", parentId: item.node!.id, type: "category" }),
+      },
+      {
+        command: "knowledge",
+        description: `A new knowledge item in “${title}”`,
+        icon: <FilePlus2 aria-hidden="true" />,
+        takesText: false,
+        run: () => openActivity({ name: "new", parentId: item.node!.id, type: "knowledge" }),
+      },
+      {
+        command: "extract",
+        description: "Extract the knowledge of a text into this category",
+        icon: <Highlighter aria-hidden="true" />,
+        takesText: true,
+        run: (typed) =>
+          openActivity({ name: "extract", id: item.node!.id }, typed ? { text: typed } : undefined),
+      },
+    );
+  if (editable && item.kind === "knowledge" && item.node)
+    actions.push({
+      command: "flashcard",
+      description: `A new flashcard for “${title}”`,
+      icon: <Layers aria-hidden="true" />,
+      takesText: false,
+      run: () => openActivity({ name: "new", parentId: item.node!.id, type: "flashcard" }),
     });
   if (editable && item.kind === "source" && item.node && !record && !item.node.virtual)
     actions.push({
       command: "extract",
-      label: "Extract knowledge",
       description: "Extract the knowledge of this source",
       icon: <Highlighter aria-hidden="true" />,
       takesText: false,
-      button: true,
       run: () => openActivity({ name: "extract", id: item.node!.id }),
     });
-  if (editable && item.discussion)
+  if (editable && conversation)
     actions.push({
       command: "extract",
-      label: "Extract knowledge",
       description: "Extract the knowledge of this discussion",
       icon: <Highlighter aria-hidden="true" />,
       takesText: false,
-      button: true,
-      run: () => openActivity({ name: "extract", discussion: item.discussion!.path }),
+      run: () => openActivity({ name: "extract", discussion: conversation }),
     });
-  if (editable && item.node && !item.node.virtual)
+  if (editable && item.node && !item.node.virtual && !searching)
     actions.push({
       command: "edit",
-      label: "Edit",
       description: `Edit “${title}”`,
       icon: <Pencil aria-hidden="true" />,
       takesText: false,
-      button: false,
       run: () => openActivity({ name: "edit", id: item.node!.id }),
+    });
+  const target = item.node;
+  const movable =
+    target &&
+    !target.virtual &&
+    target.id !== tree.rootId &&
+    (target.type === "source" || (target.parentId !== null && target.parentId !== tree.libraryId));
+  if (editable && target && movable)
+    actions.push({
+      command: "move",
+      description:
+        target.type === "source"
+          ? `File “${title}” in another category`
+          : `Move “${title}” under another page`,
+      icon: <MoveRight aria-hidden="true" />,
+      takesText: false,
+      run: () => move(target.id),
+    });
+  if (editable && target && !target.virtual && target.id !== tree.rootId && !searching)
+    actions.push({
+      command: "delete",
+      description: `Delete “${title}”`,
+      icon: <Trash2 aria-hidden="true" />,
+      takesText: false,
+      run: () => remove(target.id),
     });
   actions.push({
     command: "page",
-    label: "Page",
-    description: "Its page, with every action on it",
+    description: "Its page (space bar)",
     icon: <PanelTop aria-hidden="true" />,
     takesText: false,
-    button: false,
     run: () => openPage(item.id),
   });
 
-  /** The text, kept as the draft of this element. */
+  /** The text, kept as the draft of this element (in the library, its search). */
   const change = (next: string): void => {
     setText(next);
     setClosed(false);
     setHighlight(0);
-    if (next) drafts.set(draftKey, next);
+    if (searching) {
+      if (!next.startsWith("/")) setLibraryQuery(next);
+    } else if (next) drafts.set(draftKey, next);
     else drafts.delete(draftKey);
     if (!longText(next)) setOffer(false);
+    if (next.startsWith("/")) setListAll(false);
   };
   const clear = (): void => change("");
 
-  // The list of the commands, while the first word is being typed after `/`.
+  // The list of the commands, while the first word is being typed after `/` (or every one of
+  // them, from the button).
   const listed = /^\/\S*$/.test(text) && !closed;
-  const matches = listed
-    ? actions.filter((a) => a.command.startsWith(text.slice(1).toLowerCase()))
-    : [];
-  const open = listed && matches.length > 0;
+  const matches = listAll
+    ? actions
+    : listed
+      ? actions.filter((a) => a.command.startsWith(text.slice(1).toLowerCase()))
+      : [];
+  const open = (listed || listAll) && matches.length > 0;
   const chosen = matches[Math.min(highlight, matches.length - 1)];
 
   const choose = (action: Action): void => {
-    if (action.takesText) {
+    const typed = listAll ? text.trim() : "";
+    setListAll(false);
+    if (action.takesText && !typed) {
       change(`/${action.command} `);
       field.current?.focus();
       return;
     }
-    clear();
-    action.run("");
+    // The command leaves the input (in the library, its search comes back); a text it takes
+    // goes with it, else it stays.
+    const consumed = action.takesText && typed !== "";
+    if (text.startsWith("/")) change(searching ? libraryQuery : "");
+    else if (consumed) clear();
+    leave();
+    action.run(consumed ? typed : "");
   };
 
   const submit = (): void => {
@@ -331,32 +491,34 @@ export function CardInput({ item }: { item: GraphItem }) {
     const command = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(value);
     const action = command && actions.find((a) => a.command === command[1]!.toLowerCase());
     if (action) {
-      clear();
+      change(searching ? libraryQuery : "");
+      leave();
       action.run((command[2] ?? "").trim());
       return;
     }
-    if (!verb || (!value && verb !== "answer")) return;
-    if (verb === "answer") {
-      if (!value && ai) return;
-      clear();
-      answer.current?.answer(value);
+    if (!verb) return;
+    if (verb === "search") {
+      const first = libraryChildren(derived, value)[0];
+      if (first) reveal(first.id);
       return;
     }
+    if (!value) return;
     clear();
     switch (verb) {
+      case "answer":
+        answer.current?.answer(value);
+        break;
       case "discuss":
-        talk(page!.id, { text: value });
+        discuss(page!.id, value);
         break;
       case "reply":
-        talk(conversationPage(derived, item.discussion!), {
-          conversation: item.discussion!.path,
-          text: value,
-        });
+        reply(conversation!, value, item.message?.data.id);
         break;
       case "note":
         void note(value);
         break;
       case "ask":
+        leave();
         openActivity({ name: "ask", id: scope.id }, { message: question(value) });
         break;
     }
@@ -377,8 +539,12 @@ export function CardInput({ item }: { item: GraphItem }) {
       submit();
       event.preventDefault();
     } else if (event.key === "Escape") {
-      // The list closes first; then the graph has the keys again (the text stays).
-      if (open) setClosed(true);
+      // The list closes first; in the library, the search is cleared; then the graph has the
+      // keys again (the text stays).
+      if (open) {
+        setClosed(true);
+        setListAll(false);
+      } else if (searching && text) clear();
       else field.current?.closest<HTMLElement>(".react-flow__node")?.focus({ preventScroll: true });
       event.preventDefault();
       event.stopPropagation();
@@ -389,6 +555,12 @@ export function CardInput({ item }: { item: GraphItem }) {
     const pasted = event.clipboardData.getData("text/plain");
     if (editable && item.kind === "category" && longText(pasted)) setOffer(true);
   };
+
+  // In the library, the search follows the graph (cleared when another graph opens).
+  useEffect(() => {
+    if (searching && !text.startsWith("/") && text !== libraryQuery) setText(libraryQuery);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searching, libraryQuery]);
 
   // Grows with its text, up to a few lines.
   useEffect(() => {
@@ -415,139 +587,176 @@ export function CardInput({ item }: { item: GraphItem }) {
     };
   });
 
-  const buttons = actions.filter((a) => a.button);
-  // (In the discussion mode, they are all under the page.)
-  const latest = here ? undefined : conversations[0];
-  if (!verb && buttons.length === 0) return null;
-  const extract = actions.find((a) => a.command === "extract" && a.takesText);
-  const label = {
-    discuss: `Write to Eugenia about ${item.title}`,
-    reply: `Reply to ${item.title}`,
-    answer: `Your answer to ${item.title}`,
-    note: `Note on ${item.title}`,
-    ask: `Ask Eugenia about ${item.title}`,
+  /**
+   * The input gives the focus back before a command opens a window: closing it would bring the
+   * focus back to the input without its cursor (the keys typed then would be lost).
+   */
+  const leave = (): void => field.current?.blur();
+
+  /** The `/` button: a slash in an empty input; with a text, every command, to apply to it. */
+  const slash = (): void => {
+    if (!text.trim() || text.startsWith("/")) {
+      change("/");
+    } else {
+      setListAll((v) => !v);
+      setHighlight(0);
+      setClosed(false);
+    }
+    field.current?.focus({ preventScroll: true });
   };
-  const placeholder = {
-    discuss: here ? `A new conversation on “${title}”…` : `Discuss “${title}” with Eugenia…`,
-    reply: "Reply to this discussion…",
+
+  const flashcard = item.kind === "flashcard" && item.node && verb === "answer";
+  if (!verb) {
+    // No input (an answer, a message being written, a reader without an AI): its commands only.
+    return actions.length > 1 ? (
+      <CommandsOnly actions={actions} label={`Commands of ${name}`} />
+    ) : null;
+  }
+  const extract = actions.find((a) => a.command === "extract" && a.takesText);
+  const label: Record<Verb, string> = {
+    discuss: `Write to Eugenia about ${name}`,
+    reply: item.message ? "Reply to this message" : `Reply to ${name}`,
+    answer: `Your answer to ${name}`,
+    note: `Note on ${name}`,
+    ask: `Ask Eugenia about ${name}`,
+    search: "Search the library",
+  };
+  const placeholder: Record<Verb, string> = {
+    discuss: group ? `A new discussion on “${title}”…` : `Discuss “${title}” with Eugenia…`,
+    reply: item.message
+      ? item.message.data.role === "eugenia"
+        ? "Reply to Eugenia…"
+        : "Go on, or ask otherwise…"
+      : "Go on with this discussion…",
     answer: "Your answer…",
     note: `A note on “${title}”…`,
     ask: `Ask Eugenia about “${title}”…`,
+    search: "Search the library…",
   };
 
   return (
     <div className="card-input nodrag nopan nowheel">
-      {verb && (
-        <>
-          <div className="card-input__field">
-            <textarea
-              ref={field}
-              className="card-input__text"
-              rows={1}
-              value={text}
-              aria-label={label[verb]}
-              placeholder={placeholder[verb]}
-              aria-autocomplete="list"
-              aria-controls={open ? listId : undefined}
-              aria-activedescendant={open && chosen ? `${listId}-${chosen.command}` : undefined}
-              onChange={(e) => change(e.target.value)}
-              onKeyDown={onKeyDown}
-              onPaste={onPaste}
-            />
-            <button
-              type="button"
-              className="oe-button oe-button--ghost oe-button--sm icon-only"
-              aria-label={VERBS[verb].send}
-              title={`${VERBS[verb].send} (Enter)`}
-              onClick={submit}
-            >
-              <SendHorizontal aria-hidden="true" />
-            </button>
-          </div>
-          {open && (
-            <ul className="card-input__commands" id={listId} role="listbox" aria-label="Commands">
-              {matches.map((a) => (
-                <li
-                  key={a.command}
-                  id={`${listId}-${a.command}`}
-                  role="option"
-                  aria-selected={a === chosen}
-                  className="card-input__command"
-                  onMouseDown={(e) => {
-                    // Keeps the cursor in the input.
-                    e.preventDefault();
-                    choose(a);
-                  }}
-                >
-                  {a.icon} <code>/{a.command}</code> <span className="muted">{a.description}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {offer && extract && (
-            <div className="card-input__offer" role="status">
-              <span>A long text: extract its knowledge into “{title}”?</span>
-              <span className="card-input__row">
-                <button
-                  type="button"
-                  className="oe-button oe-button--secondary oe-button--sm"
-                  onClick={() => {
-                    const pasted = text.trim();
-                    clear();
-                    extract.run(pasted);
-                  }}
-                >
-                  <Highlighter aria-hidden="true" /> Extract its knowledge
-                </button>
-                <button
-                  type="button"
-                  className="oe-button oe-button--ghost oe-button--sm"
-                  onClick={() => setOffer(false)}
-                >
-                  No, it is a message
-                </button>
-              </span>
-            </div>
-          )}
-          {item.kind === "flashcard" && item.node && verb === "answer" && (
-            <FlashcardAnswer card={item.node} ai={ai} handle={answer} />
-          )}
-          <span className="card-input__hint">
-            <kbd className="kbd">↵</kbd> {VERBS[verb].hint} · <kbd className="kbd">⇧↵</kbd> new line
-            · <kbd className="kbd">/</kbd> commands
-          </span>
-        </>
-      )}
-      {(buttons.length > 0 || (editable && latest)) && (
-        <div className="card-input__row" role="group" aria-label={`With ${item.title}`}>
-          {buttons.map((a) => (
-            <button
+      <div className="card-input__field">
+        <button
+          type="button"
+          className="oe-button oe-button--ghost oe-button--sm icon-only card-input__slash"
+          aria-label="Commands"
+          aria-expanded={open}
+          title="Commands (/)"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={slash}
+        >
+          /
+        </button>
+        <textarea
+          ref={field}
+          className="card-input__text"
+          rows={1}
+          value={text}
+          aria-label={label[verb]}
+          placeholder={placeholder[verb]}
+          aria-autocomplete="list"
+          aria-controls={open ? listId : undefined}
+          aria-activedescendant={open && chosen ? `${listId}-${chosen.command}` : undefined}
+          onChange={(e) => change(e.target.value)}
+          onKeyDown={onKeyDown}
+          onPaste={onPaste}
+        />
+        <button
+          type="button"
+          className="oe-button oe-button--ghost oe-button--sm icon-only"
+          aria-label={SEND_LABELS[verb]}
+          title={`${SEND_LABELS[verb]} (Enter)`}
+          disabled={verb === "reply" && answering}
+          onClick={submit}
+        >
+          <SendHorizontal aria-hidden="true" />
+        </button>
+      </div>
+      {open && (
+        <ul className="card-input__commands" id={listId} role="listbox" aria-label="Commands">
+          {matches.map((a) => (
+            <li
               key={a.command}
-              type="button"
-              className={`oe-button oe-button--ghost oe-button--sm card-input__action${
-                a.due ? " is-due" : ""
-              }`}
-              title={a.due ? "Below the reminder threshold: time to review" : a.description}
-              onClick={() => {
-                const typed = a.takesText ? text.trim() : "";
-                if (typed) clear();
-                a.run(typed);
+              id={`${listId}-${a.command}`}
+              role="option"
+              aria-selected={a === chosen}
+              className={`card-input__command${a.due ? " is-due" : ""}`}
+              onMouseDown={(e) => {
+                // Keeps the cursor in the input.
+                e.preventDefault();
+                choose(a);
               }}
             >
-              {a.icon} {a.label}
-            </button>
+              {a.icon} <code>/{a.command}</code> <span className="muted">{a.description}</span>
+            </li>
           ))}
-          {editable && latest && page && (
+        </ul>
+      )}
+      {offer && extract && (
+        <div className="card-input__offer" role="status">
+          <span>A long text: extract its knowledge into “{title}”?</span>
+          <span className="card-input__row">
             <button
               type="button"
-              className="oe-button oe-button--ghost oe-button--sm card-input__action"
-              title={`Continue “${latest.meta.title}”, in the discussion mode`}
-              onClick={() => talk(page.id, { conversation: latest.path })}
+              className="oe-button oe-button--secondary oe-button--sm"
+              onClick={() => {
+                const pasted = text.trim();
+                clear();
+                extract.run(pasted);
+              }}
             >
-              <MessagesSquare aria-hidden="true" /> Continue “{short(latest.meta.title)}”
+              <Highlighter aria-hidden="true" /> Extract its knowledge
             </button>
-          )}
+            <button
+              type="button"
+              className="oe-button oe-button--ghost oe-button--sm"
+              onClick={() => setOffer(false)}
+            >
+              No, it is a message
+            </button>
+          </span>
         </div>
+      )}
+      {flashcard && <FlashcardAnswer card={item.node!} ai={ai} handle={answer} />}
+    </div>
+  );
+}
+
+/** The commands of a card without an input, behind its `/` button. */
+function CommandsOnly({ actions, label }: { actions: Action[]; label: string }) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  return (
+    <div className="card-input nodrag nopan nowheel">
+      <button
+        type="button"
+        className="oe-button oe-button--ghost oe-button--sm card-input__slash card-input__slash--alone"
+        aria-label="Commands"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        title="Commands"
+        onClick={() => setOpen((v) => !v)}
+      >
+        /
+      </button>
+      {open && (
+        <ul className="card-input__commands" id={listId} aria-label={label}>
+          {actions.map((a) => (
+            <li key={a.command}>
+              <button
+                type="button"
+                className="card-input__command"
+                onClick={() => {
+                  setOpen(false);
+                  a.run("");
+                }}
+              >
+                {a.icon} <code>/{a.command}</code> <span className="muted">{a.description}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
@@ -555,18 +764,20 @@ export function CardInput({ item }: { item: GraphItem }) {
 
 interface AnswerHandle {
   answer(text: string): void;
+  /** "I don't know": the expected answer shown, the user grades. */
+  reveal(): void;
 }
 
 type AnswerState =
   | { phase: "idle" }
   | { phase: "busy" }
   /** Self-assessment: the expected answer shown, the user grades the answer. */
-  | { phase: "grade"; answer: string; content: CardContent }
-  | { phase: "done"; score: number; feedback: string; expected: string };
+  | { phase: "grade"; answer: string; content: CardContent };
 
 /**
  * A flashcard answered in its card: Eugenia judges the answer (else, or when she cannot, the user
- * grades it, the expected answer shown); the answer is recorded at once with its score.
+ * grades it, the expected answer shown); the answer is recorded at once with its score, and
+ * shown under the flashcard, where Eugenia's feedback is read.
  */
 function FlashcardAnswer({
   card,
@@ -577,8 +788,19 @@ function FlashcardAnswer({
   ai: boolean;
   handle: { current: AnswerHandle | null };
 }) {
+  const { reveal } = useGraph();
   const [state, setState] = useState<AnswerState>({ phase: "idle" });
 
+  /** Records an answer, then shows it under the flashcard. */
+  const record = async (
+    content: CardContent,
+    entry: { answer: string; score: number; feedback: string; self: boolean },
+  ): Promise<void> => {
+    const before = answersOf(useWiki.getState().derived!, card.id).length;
+    await recordAnswer(card, content, entry);
+    setState({ phase: "idle" });
+    reveal(answerGraphId(card.id, before));
+  };
   const grade = async (typed: string): Promise<void> => {
     setState({ phase: "busy" });
     try {
@@ -595,8 +817,7 @@ function FlashcardAnswer({
     try {
       content = await loadCard(card);
       const judged = await judgeAnswer(card, content, typed);
-      await recordAnswer(card, content, { answer: typed, ...judged, self: false });
-      setState({ phase: "done", ...judged, expected: content.answer });
+      await record(content, { answer: typed, ...judged, self: false });
     } catch (error) {
       toast(`${errorMessage(error)} Grade your answer yourself.`, "error");
       setState(content ? { phase: "grade", answer: typed, content } : { phase: "idle" });
@@ -606,16 +827,22 @@ function FlashcardAnswer({
     if (state.phase !== "grade") return;
     const { answer: typed, content } = state;
     setState({ phase: "busy" });
-    const feedback = selfFeedback(score, content);
     try {
-      await recordAnswer(card, content, { answer: typed, score, feedback, self: true });
-      setState({ phase: "done", score, feedback, expected: content.answer });
+      await record(content, {
+        answer: typed,
+        score,
+        feedback: selfFeedback(score, content),
+        self: true,
+      });
     } catch (error) {
       toast(errorMessage(error), "error");
       setState({ phase: "grade", answer: typed, content });
     }
   };
-  handle.current = { answer: (typed) => void answer(typed) };
+  handle.current = {
+    answer: (typed) => void answer(typed),
+    reveal: () => void grade(""),
+  };
 
   switch (state.phase) {
     case "busy":
@@ -644,29 +871,7 @@ function FlashcardAnswer({
           </span>
         </div>
       );
-    case "done":
-      return (
-        <div className="card-input__result" role="status" aria-label="Your answer, judged">
-          <span className="card-input__row">
-            <span className={`oe-badge ${scoreTone(state.score)}`} title="Score">
-              {formatPercent(state.score)}
-            </span>
-            <span className="muted small">Recorded: your mastery follows.</span>
-          </span>
-          <Markdown text={state.feedback} path={card.indexPath} />
-          <span className="card-face__label">Expected answer</span>
-          <Markdown text={state.expected} path={card.indexPath} />
-        </div>
-      );
     case "idle":
-      return (
-        <button
-          type="button"
-          className="oe-button oe-button--ghost oe-button--sm card-input__reveal"
-          onClick={() => void grade("")}
-        >
-          <Eye aria-hidden="true" /> I don't know: show the answer
-        </button>
-      );
+      return null;
   }
 }

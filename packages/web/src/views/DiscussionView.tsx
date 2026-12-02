@@ -3,8 +3,8 @@
  * (Eugenia immediately answers with candidate knowledge and source leads), saved question or
  * quiz (read-only). Streamed answer, summary of the exchange, knowledge extraction. A
  * conversation is a tree of messages, one file each (§5.6): the window shows one branch — the
- * latest, or the one chosen — and goes on from its last message; the discussion mode of the graph
- * shows them all. The messages are saved with the other discussions, every minute, and when the
+ * latest, or the one chosen — and goes on from its last message; the graph shows them all, in
+ * the extension of the page the discussion is about. The messages are saved with the other discussions, every minute, and when the
  * user finishes.
  */
 import { useEffect, useRef, useState } from "react";
@@ -330,7 +330,7 @@ export function DiscussionView({
                 ))}
               </select>
             </label>
-            . The discussion mode of the graph shows them all.
+            . The graph shows them all, under the page of the discussion.
           </p>
         )}
         {shown.map((m, i) => (

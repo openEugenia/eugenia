@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { FakeRepo, installFakeGitHub } from "./fakes.ts";
-import { saveSettings, sidebar, TOKEN } from "./fixtures.ts";
+import { saveSettings, showSideTree, sidebar, TOKEN } from "./fixtures.ts";
+
+test.beforeEach(async ({ page }) => showSideTree(page));
 
 test("creates a wiki in an empty private repository, with the default categories", async ({
   page,

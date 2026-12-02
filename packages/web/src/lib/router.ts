@@ -19,10 +19,9 @@ import { parseRepo, repoLabel, type RepoRef } from "./repo.ts";
 export type Route =
   /**
    * The unified graph of the whole wiki. `at`: its active card (its identifier in the graph: a
-   * page, a part of an index, a discussion, a message); `talk`: the page whose conversations are
-   * shown (the discussion mode); `open`: the activity open in a window over the graph — the page
-   * of a card, the editor, the library… — as its address in the app (`/n/<id>`, `/n/<id>/edit`,
-   * `/search?q=…`).
+   * page, a part of an index, a discussion, a message, an answer to a flashcard); `open`: the
+   * activity open in a window over the graph — the page of a card, the editor, the library… —
+   * as its address in the app (`/n/<id>`, `/n/<id>/edit`, `/search?q=…`).
    */
   | ({ name: "root" } & GraphState)
   /** Page; for a source, `section` points to a section of its index (`2.1`). */
@@ -46,8 +45,6 @@ export type Route =
   /** Library; `category`: the sources filed in a category (`unfiled`: at the root). */
   | { name: "library"; kind?: SourceKind; q?: string; category?: string }
   | { name: "ask"; id?: string }
-  /** The unified graph of a branch; `at`, `open`: as for `root`. */
-  | ({ name: "graph"; id?: string } & GraphState)
   | { name: "dashboard" }
   | { name: "search"; q?: string }
   | { name: "settings" }
@@ -61,7 +58,6 @@ export type Route =
 /** What the address of the unified graph carries besides its root (see `Route`). */
 export interface GraphState {
   at?: string;
-  talk?: string;
   open?: string;
 }
 
@@ -153,8 +149,12 @@ function routeOf(path: string, query: URLSearchParams): Route {
     }
     case "extract":
       return { name: "extract", ...optional("discussion", query.get("discussion")) };
-    case "graph":
-      return { name: "graph", ...optional("id", query.get("root")), ...graphState(query) };
+    case "graph": {
+      // (A graph of a branch, of an earlier version: the graph, that branch active.)
+      const state = graphState(query);
+      const root = query.get("root");
+      return { name: "root", ...state, ...(root && !state.at ? { at: root } : {}) };
+    }
     case "dashboard":
       return { name: "dashboard" };
     case "search":
@@ -185,9 +185,8 @@ function queryString(params: Record<string, string | undefined>): string {
 
 function graphState(query: URLSearchParams): GraphState {
   const at = query.get("at");
-  const talk = query.get("talk");
   const open = query.get("open");
-  return { ...(at ? { at } : {}), ...(talk ? { talk } : {}), ...(open ? { open } : {}) };
+  return { ...(at ? { at } : {}), ...(open ? { open } : {}) };
 }
 
 /** A value of an address, its slashes and colons kept readable. */
@@ -199,7 +198,6 @@ function readable(value: string): string {
 function graphQuery(state: GraphState): string[] {
   return [
     state.at ? `at=${readable(state.at)}` : "",
-    state.talk ? `talk=${readable(state.talk)}` : "",
     state.open ? `open=${readable(state.open)}` : "",
   ].filter(Boolean);
 }
@@ -236,10 +234,6 @@ export function address(route: Route): string {
       return `/library${queryString({ kind: route.kind, q: route.q, category: route.category })}`;
     case "ask":
       return route.id ? `/n/${enc(route.id)}/ask` : "/ask";
-    case "graph": {
-      const query = [...(route.id ? [`root=${enc(route.id)}`] : []), ...graphQuery(route)];
-      return query.length > 0 ? `/graph?${query.join("&")}` : "/graph";
-    }
     case "dashboard":
       return "/dashboard";
     case "search":
@@ -281,11 +275,10 @@ export function href(route: Route): string {
 
 /** The activity open in a window over the graph (its `open` parameter), if there is one. */
 export function graphActivity(route: Route): Route | null {
-  if ((route.name !== "root" && route.name !== "graph") || !route.open) return null;
+  if (route.name !== "root" || !route.open) return null;
   const activity = parseAddress(route.open);
   switch (activity.name) {
     case "root":
-    case "graph":
     case "new-wiki":
     case "not-found":
       return null;
@@ -301,9 +294,7 @@ export function graphActivity(route: Route): Route | null {
 export function routeNodeId(route: Route): string | undefined {
   switch (route.name) {
     case "root":
-      return routeNodeIdOf(graphActivity(route)) ?? route.talk ?? pageOf(route.at);
-    case "graph":
-      return routeNodeIdOf(graphActivity(route)) ?? route.talk ?? pageOf(route.at) ?? route.id;
+      return routeNodeIdOf(graphActivity(route)) ?? pageOf(route.at);
     case "node":
     case "edit":
     case "extract":
@@ -324,10 +315,15 @@ function routeNodeIdOf(route: Route | null): string | undefined {
   return route ? routeNodeId(route) : undefined;
 }
 
-/** The page of a card of the graph: itself, or the source of a part of its index. */
+/**
+ * The page of a card of the graph: itself, the source of a part of its index, the flashcard of
+ * an answer.
+ */
 function pageOf(at: string | undefined): string | undefined {
-  if (!at || at.startsWith("discussion:") || at.startsWith("message:")) return undefined;
-  return at.split("#")[0];
+  // (In the sources of an element: the source.)
+  const ref = at?.includes("~") ? at.slice(at.indexOf("~") + 1) : at;
+  if (!ref || /^(discussion|message|sources|discussions):/.test(ref)) return undefined;
+  return ref.replace(/^(answer|proposal|card):/, "").split("#")[0];
 }
 
 /** Takes over an in-app navigation (true), or lets it happen (false). */
@@ -415,10 +411,21 @@ function upgraded(url: URL): string {
   return new URL(urlOf(repo, parseAddress(url.hash)), url).href;
 }
 
-/** An address of an earlier version, after a `#`, replaced by its URL in place. */
+/**
+ * An address of an earlier version replaced by its URL in place: after a `#`, or the graph of a
+ * branch (`view=/graph&root=<id>`, now the graph, that branch active).
+ */
 function upgradeAddress(): void {
-  if (!location.hash.startsWith("#/")) return;
-  history.replaceState(history.state, "", upgraded(new URL(location.href)));
+  let url: string;
+  if (location.hash.startsWith("#/")) {
+    url = upgraded(new URL(location.href));
+  } else if (new URLSearchParams(location.search).get("view")?.startsWith("/graph")) {
+    const repo = parseRepo(new URLSearchParams(location.search).get("repo"));
+    url = new URL(urlOf(repo, parseUrl(location.search)), location.href).href;
+  } else {
+    return;
+  }
+  history.replaceState(history.state, "", url);
   window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
 }
 

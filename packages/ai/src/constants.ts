@@ -7,6 +7,47 @@ export const DEFAULT_OPENAI_URL = "https://api.openai.com/v1";
 export const DEFAULT_MISTRAL_URL = "https://api.mistral.ai/v1";
 /** Default embedding model (semantic search), from Mistral. */
 export const DEFAULT_EMBEDDING_MODEL = "mistral-embed";
+/** Default model of Eugenia's conversations and tasks with a Mistral key. */
+export const DEFAULT_MISTRAL_CHAT_MODEL = "mistral-medium-latest";
+/** Default transcription model of recordings, from Mistral (Voxtral). */
+export const DEFAULT_TRANSCRIPTION_MODEL = "voxtral-mini-latest";
+
+/** A model offered in the settings. */
+export interface ModelOption {
+  model: string;
+  label: string;
+  /** Trade-off, for the settings. */
+  description?: string;
+}
+
+/** Models of Eugenia's conversations and tasks offered with a Mistral key. */
+export const MISTRAL_CHAT_MODELS: readonly ModelOption[] = [
+  {
+    model: "mistral-medium-latest",
+    label: "Mistral Medium",
+    description: "balanced: quality and speed",
+  },
+  { model: "mistral-large-latest", label: "Mistral Large", description: "the most capable" },
+  { model: "mistral-small-latest", label: "Mistral Small", description: "fast and cheap" },
+];
+
+/** Models of Eugenia's conversations and tasks offered with a Claude key. */
+export const CLAUDE_MODELS: readonly ModelOption[] = [
+  { model: "claude-opus-5-5", label: "Claude Opus 5.5", description: "the most capable" },
+  { model: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", description: "balanced" },
+  { model: "claude-haiku-5-5", label: "Claude Haiku 5.5", description: "fast and cheap" },
+  { model: "claude-fable-5-2", label: "Claude Fable 5.2" },
+];
+
+/** Models of the search by meaning offered with a Mistral key. */
+export const MISTRAL_EMBEDDING_MODELS: readonly ModelOption[] = [
+  { model: "mistral-embed", label: "Mistral Embed" },
+];
+
+/** Models of the transcription of recordings offered with a Mistral key. */
+export const MISTRAL_TRANSCRIPTION_MODELS: readonly ModelOption[] = [
+  { model: "voxtral-mini-latest", label: "Voxtral Mini Transcribe" },
+];
 /** Model of indexing presets, with or without reasoning (OpenAI-compatible Mistral API). */
 export interface IndexModelPreset {
   id: string;

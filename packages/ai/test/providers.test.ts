@@ -6,7 +6,10 @@ import {
   DEFAULT_ANTHROPIC_MODEL,
   DEFAULT_EMBEDDING_MODEL,
   DEFAULT_MISTRAL_URL,
+  DEFAULT_TRANSCRIPTION_MODEL,
   embedTexts,
+  transcribeAudio,
+  transcriptParagraphs,
 } from "../src/index.ts";
 import { sse } from "./fake.ts";
 
@@ -302,5 +305,64 @@ describe("embeddings", () => {
       { fetch },
     );
     await expect(provider.embed!(["a", "b"])).rejects.toMatchObject({ kind: "invalid_output" });
+  });
+});
+
+describe("transcription of recordings", () => {
+  it("sends the recording to Mistral's /audio/transcriptions, as a form", async () => {
+    const requests: Request[] = [];
+    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push(new Request(input, init));
+      return Response.json({ model: DEFAULT_TRANSCRIPTION_MODEL, text: " Hello. How are you? " });
+    }) as typeof globalThis.fetch;
+    const provider = createProvider(
+      {
+        kind: "openai",
+        model: DEFAULT_TRANSCRIPTION_MODEL,
+        apiKey: "k",
+        baseUrl: DEFAULT_MISTRAL_URL,
+      },
+      { fetch },
+    );
+    const audio = new Blob([new Uint8Array([1, 2, 3])], { type: "audio/mpeg" });
+    expect(await transcribeAudio(provider, audio, { name: "talk.mp3", language: "en" })).toBe(
+      "Hello. How are you?",
+    );
+    const request = requests[0]!;
+    expect(request.url).toBe("https://api.mistral.ai/v1/audio/transcriptions");
+    expect(request.headers.get("authorization")).toBe("Bearer k");
+    expect(request.headers.get("content-type")).toMatch(/^multipart\/form-data/);
+    const form = await request.formData();
+    expect(form.get("model")).toBe("voxtral-mini-latest");
+    expect(form.get("language")).toBe("en");
+    const file = form.get("file") as File;
+    expect(file.name).toBe("talk.mp3");
+    expect(file.size).toBe(3);
+  });
+
+  it("refuses a provider that does not transcribe, and an empty transcription", async () => {
+    const anthropic = createProvider({ kind: "anthropic", apiKey: "sk" });
+    await expect(transcribeAudio(anthropic, new Blob([]))).rejects.toMatchObject({
+      kind: "config",
+    });
+    const fetch = (async () => Response.json({ text: "  " })) as unknown as typeof globalThis.fetch;
+    const provider = createProvider(
+      { kind: "openai", model: "m", baseUrl: "https://x/v1" },
+      { fetch },
+    );
+    await expect(transcribeAudio(provider, new Blob([]))).rejects.toMatchObject({
+      kind: "invalid_output",
+    });
+  });
+
+  it("cuts a long transcription into paragraphs of a few sentences", () => {
+    const sentence = (n: number): string => `Sentence number ${n} says something rather long here.`;
+    const text = Array.from({ length: 30 }, (_, i) => sentence(i + 1)).join(" ");
+    const paragraphs = transcriptParagraphs(text, 200).split("\n\n");
+    expect(paragraphs.length).toBeGreaterThan(5);
+    expect(paragraphs.every((p) => p.length <= 200)).toBe(true);
+    expect(paragraphs.join(" ")).toBe(text);
+    // Its own paragraphs are kept.
+    expect(transcriptParagraphs("One.\n\nTwo.")).toBe("One.\n\nTwo.");
   });
 });

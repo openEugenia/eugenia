@@ -634,12 +634,12 @@ export function NodeView({ id }: { id: string }) {
             <MessageCircleQuestion aria-hidden="true" /> Questions
           </a>
         )}
-        {node.type === "category" && !isRoot && node.childIds.length > 0 && (
+        {!isRoot && (
           <a
             className="oe-button oe-button--ghost oe-button--sm"
-            href={href({ name: "graph", id: node.id })}
+            href={href({ name: "root", at: node.id })}
           >
-            <Network aria-hidden="true" /> Graph of this branch
+            <Network aria-hidden="true" /> In the graph
           </a>
         )}
         {editable && (
