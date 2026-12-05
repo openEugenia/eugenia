@@ -73,14 +73,23 @@ test.describe("owner", () => {
       return sheet;
     };
     // The focus is selected: what matters about it — one description, of the knowledge of the
-    // wiki —, its input and the button of its commands; every other action is on its page.
+    // wiki — and its input, its commands listed as soon as it has the focus; no button.
     const root = card(/^Demo wiki$/);
     await expect(root.locator(".graph-card__description")).toHaveCount(1);
     await expect(root.locator(".graph-card__description")).toContainText("This is my wiki");
     await expect(root).not.toContainText("Welcome to this demo wiki");
     await expect(root.getByRole("textbox")).toBeVisible();
-    await expect(root.getByRole("button", { name: "Commands" })).toBeVisible();
-    await expect(root.getByRole("button", { name: /Quiz me|Discussions|Ask|Page/ })).toHaveCount(0);
+    await expect(
+      root.getByRole("button", { name: /Quiz me|Discussions|Ask|Page|Commands/ }),
+    ).toHaveCount(0);
+    await expect(root.getByRole("listbox", { name: "Commands" })).toHaveCount(0);
+    await root.getByRole("textbox").focus();
+    await expect(
+      root.getByRole("listbox", { name: "Commands" }).getByRole("option", { name: /^\/category/ }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(root.getByRole("listbox", { name: "Commands" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await expect(graph.getByRole("link", { name: "Edit", exact: true })).toHaveCount(0);
     // The library, right under the root.
     await expect(card(/^Library$/)).toContainText("4 sources");
@@ -151,9 +160,7 @@ test.describe("owner", () => {
     await expect(
       card(/^Mean and true Black Moon$/).getByRole("button", { name: "Add it to my wiki" }),
     ).toHaveCount(0);
-    await expect(
-      card(/^Mean and true Black Moon$/).getByRole("button", { name: "Commands" }),
-    ).toBeVisible();
+    await expect(card(/^Mean and true Black Moon$/).getByRole("textbox")).toBeVisible();
     window = await open(/^Mean and true Black Moon$/);
     await window.getByRole("button", { name: "Add it to my wiki" }).click();
     await expect(page.getByText("1 knowledge item added to your wiki.")).toBeVisible();
@@ -610,10 +617,10 @@ test.describe("owner", () => {
       .find((p) => p.startsWith("discussions/") && p.includes("quiz-lilith"))!;
     expect(repos.privateRepo.read(quiz)).toContain('"role": "feedback", "score": 0.6');
 
-    // A category: its quiz from the button of its commands, started at once.
+    // A category: its quiz from its commands, listed once its input has the focus, started at once.
     await pick(/^Religion and beliefs$/);
     const religion = card(/^Religion and beliefs$/);
-    await religion.getByRole("button", { name: "Commands" }).click();
+    await religion.getByRole("textbox").focus();
     await religion
       .getByRole("listbox", { name: "Commands" })
       .getByRole("option", { name: /^\/quiz Review the 3 flashcards/ })
@@ -887,7 +894,54 @@ test.describe("owner", () => {
     ).toContainText("Flashcard to add");
     await proposal.getByRole("button", { name: "Add it to my wiki" }).click();
     await expect(page.getByText("1 knowledge item added to your wiki.")).toBeVisible();
-    await expect(proposal).toContainText("This knowledge is in your wiki.");
+    // Added: the same knowledge item as in the wiki, in its place under the part of the index,
+    // with its flashcard — active.
+    await expect(title).toHaveText("Difference between mean and true Black Moon");
+    await expect(page).toHaveURL(/&at=01M6G9KPP03D31H8CGR4EZWQ50%23mean-and-true-black-moon~01/);
+    const added = card(/^Difference between mean and true Black Moon$/);
+    await expect(added.locator(".graph-card--knowledge")).toHaveCount(1);
+    await expect(
+      graph.locator(".react-flow__node:has(.graph-card--flashcard)", {
+        hasText: "What is the difference between the mean and true Black Moon?",
+      }),
+    ).toBeVisible();
+    // A quiz from the part of the index, or from the source: the same knowledge, reviewed there.
+    await pick(/^Mean and true Black Moon$/);
+    const part = card(/^Mean and true Black Moon$/).getByRole("textbox");
+    await part.fill("/quiz");
+    await part.press("Enter");
+    const sheet = page.locator("dialog.modal--sheet[open]");
+    await expect(
+      sheet.getByRole("heading", {
+        name: "Quiz — Wikipedia: Black Moon Lilith › Mean and true Black Moon",
+        level: 1,
+      }),
+    ).toBeVisible();
+    await expect(sheet.getByLabel("Your answer")).toBeVisible();
+    await sheet.getByRole("button", { name: "Back to the graph" }).click();
+    await pick(/^Wikipedia: Black Moon Lilith$/);
+    const source = card(/^Wikipedia: Black Moon Lilith$/).getByRole("textbox");
+    await source.focus();
+    await card(/^Wikipedia: Black Moon Lilith$/)
+      .getByRole("option", { name: /^\/quiz Review the \d+ flashcards? of “Wikipedia: Black Moon/ })
+      .click();
+    await expect(
+      sheet.getByRole("heading", { name: "Quiz — Wikipedia: Black Moon Lilith", level: 1 }),
+    ).toBeVisible();
+    await sheet.getByRole("button", { name: "Back to the graph" }).click();
+
+    // Every card can start a discussion: a knowledge item to add too (about its source; without
+    // an AI, a note).
+    await pick(/^A slow cycle$/);
+    await pick(/^Duration of the Black Moon's zodiac cycle$/);
+    const note = card(/^Duration of the Black Moon's zodiac cycle$/).getByRole("textbox", {
+      name: "Note on Duration of the Black Moon's zodiac cycle",
+    });
+    await note.fill("Check this figure");
+    await note.press("Enter");
+    await expect(page.getByText("Note saved on “Wikipedia: Black Moon Lilith”.")).toBeVisible();
+    await pick(/^Wikipedia: Black Moon Lilith$/);
+    await expect(groups.filter({ hasText: "1 discussion" })).toBeVisible();
     expect(repos.privateRepo.log()[0]).toBe(
       'Knowledge "Difference between mean and true Black Moon", from "Wikipedia: Black Moon Lilith"',
     );
@@ -1599,13 +1653,11 @@ test.describe("Eugenia (simulated AI)", () => {
       card(/^Article on Lilith$/).getByRole("link", { name: "example.org" }),
     ).toBeVisible();
 
-    // A recording added from the library: transcribed into plain text, kept beside its text,
-    // saved in one commit, then indexed like any other source.
+    // A recording added from the library: transcribed into plain text — the recording itself is
+    // not kept —, saved in one commit, then indexed like any other source.
     await page.keyboard.press("ArrowLeft");
     await expect(title).toHaveText("Library");
-    await card(/^Library$/)
-      .getByRole("button", { name: "Commands" })
-      .click();
+    await search.focus();
     const chooser = page.waitForEvent("filechooser");
     await card(/^Library$/)
       .getByRole("option", { name: /^\/import Add a recording, a PDF or a text/ })
@@ -1623,16 +1675,20 @@ test.describe("Eugenia (simulated AI)", () => {
     await expect(title).toHaveText("Lecture on Lilith");
     const lecture = card(/^Lecture on Lilith$/);
     await expect(lecture).toContainText("Audio");
-    await expect(lecture.getByRole("button", { name: "Listen to the recording" })).toBeVisible();
+    await expect(lecture.getByRole("button", { name: "Listen to the recording" })).toHaveCount(0);
     expect(mistral.transcriptions).toEqual([
       { model: "voxtral-mini-latest", name: "Lecture_on_Lilith.mp3" },
     ]);
     expect(repos.privateRepo.log()).toContain("Source — Lecture on Lilith");
     const page_ = repos.privateRepo.read("library/lecture-on-lilith/index.md")!;
     expect(page_).toContain("kind: audio");
-    expect(page_).toContain("file: Lecture_on_Lilith.mp3");
+    expect(page_).not.toContain("file:");
     expect(page_).toContain(FAKE_TRANSCRIPT);
-    expect(repos.privateRepo.paths()).toContain("library/lecture-on-lilith/Lecture_on_Lilith.mp3");
+    expect(
+      repos.privateRepo
+        .paths()
+        .filter((p) => p.startsWith("library/lecture-on-lilith/") && !p.includes("/_index/")),
+    ).toEqual(["library/lecture-on-lilith/index.md"]);
     // Indexed in the background, from its text.
     await expect(page.getByText('"Lecture on Lilith" is indexed.')).toBeVisible();
     expect(mistral.chat.map((c) => c.title)).toContain("Lecture on Lilith");

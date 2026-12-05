@@ -1687,23 +1687,9 @@ dialog.modal::backdrop {
 .card-input__text::placeholder {
   color: var(--oe-color-text-muted);
 }
-/* The `/` button: the commands of the card, a slash in its input. */
-.card-input__slash {
-  flex: none;
-  align-self: center;
-  margin-left: calc(-1 * var(--oe-space-1));
-  font-family: var(--oe-font-mono);
-  font-size: var(--oe-font-size-md);
-  font-weight: var(--oe-font-weight-semibold);
-  color: var(--oe-color-text-muted);
-}
-.card-input__slash[aria-expanded="true"] {
-  color: var(--oe-color-primary);
-}
-.card-input__slash--alone {
-  align-self: flex-start;
-  margin-left: 0;
-  border: var(--oe-border-width) solid var(--oe-color-border);
+/* The input and its commands, listed under it while it has the focus, over the graph. */
+.card-input__box {
+  position: relative;
 }
 .card-input__row {
   display: flex;
@@ -1712,6 +1698,14 @@ dialog.modal::backdrop {
   gap: var(--oe-space-1);
 }
 .card-input__commands {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 10;
+  max-height: 16rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   margin: 0;
@@ -1741,21 +1735,12 @@ dialog.modal::backdrop {
   font-weight: var(--oe-font-weight-semibold);
 }
 .card-input__command[aria-selected="true"],
-button.card-input__command:hover,
-button.card-input__command:focus-visible {
+.card-input__command:hover {
   background-color: var(--oe-color-primary-subtle);
 }
 /* A quiz due (the mastery below the reminder threshold): put forward. */
 .card-input__command.is-due code {
   color: var(--oe-color-warning);
-}
-button.card-input__command {
-  width: 100%;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
 }
 .card-input__commands li {
   list-style: none;

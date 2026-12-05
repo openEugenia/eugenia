@@ -16,6 +16,8 @@ export interface CardInputHandle {
 export interface Importing {
   name: string;
   step: ImportStep;
+  /** The part being transcribed (`2/7`), for a long recording. */
+  detail?: string;
 }
 
 export interface GraphContextValue {

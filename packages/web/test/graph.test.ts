@@ -14,6 +14,7 @@ import {
   type SourceIndexNode,
 } from "@openeugenia/core";
 import {
+  addedAs,
   alignedBranch,
   answerGraphId,
   branchTo,
@@ -26,6 +27,7 @@ import {
   layoutTree,
   libraryChildren,
   proposalGraphId,
+  quizCards,
   readProposalGraphId,
   sourcesOf,
   messageGraphId,
@@ -339,6 +341,53 @@ describe("unified graph", async () => {
       card: true,
     });
     expect(readProposalGraphId(source.id)).toBeNull();
+  });
+
+  it("shows a proposal added to the wiki as the knowledge item itself, reviewed from its source", async () => {
+    const source = page("Wikipedia: Black Moon Lilith");
+    const index = (await readSourceIndex(view, source))!;
+    const indexes = new Map([[source.id, index.root]]);
+    const proposing = (function find(node: SourceIndexNode): SourceIndexNode | undefined {
+      return node.knowledge.length > 0 && node.key ? node : node.children.map(find).find(Boolean);
+    })(index.root)!;
+    const candidate = proposing.knowledge[0]!;
+    // A knowledge item of the wiki drawn from the source, with the title of the proposal.
+    const known = page("Lilith", "knowledge");
+    const added = { ...known, title: candidate.title, extractedFrom: source.id };
+    const nodes = new Map(tree.nodes).set(known.id, added);
+    const wiki = { ...derived, tree: { ...tree, nodes } } as Derived;
+    expect(addedAs([added], candidate.title.toUpperCase())).toBe(added);
+    const part = sectionGraphId(source.id, proposing.key);
+    const path = graphPath(wiki, part)!;
+    const alias = `${part}~${known.id}`;
+    const { items } = buildGraph(wiki, new Set([...path, alias]), indexes);
+    // The same knowledge item, in place of the proposal, with its flashcards.
+    expect(items.find((i) => i.id === alias)).toMatchObject({
+      kind: "knowledge",
+      ref: known.id,
+      parentId: part,
+      node: added,
+    });
+    expect(items.some((i) => i.id === proposalGraphId(source.id, proposing.key, 0))).toBe(false);
+    const flashcards = items.filter((i) => i.parentId === alias && i.kind === "flashcard");
+    expect(flashcards.map((i) => i.ref)).toEqual(known.childIds);
+    expect(flashcards[0]!.id).toBe(`${part}~${known.childIds[0]}`);
+    // Its branch, from the part of the index; not a knowledge item drawn from another source.
+    expect(graphPath(wiki, alias)).toEqual([...path, alias]);
+    expect(graphPath(wiki, flashcards[0]!.id)).toEqual([...path, alias, flashcards[0]!.id]);
+    const unrelated = [...nodes.values()].find(
+      (n) => n.type === "knowledge" && n.extractedFrom !== source.id && !n.refs.includes(source.id),
+    )!;
+    expect(graphPath(wiki, `${part}~${unrelated.id}`)).toBeNull();
+    // A quiz from the source, or from the part: the flashcards of the same knowledge.
+    const fromSource = quizCards(wiki, source).map((c) => c.id);
+    expect(fromSource).toEqual(expect.arrayContaining(known.childIds));
+    expect(fromSource.every((id) => nodes.get(id)?.type === "flashcard")).toBe(true);
+    expect(quizCards(wiki, source, proposing).map((c) => c.id)).toEqual(known.childIds);
+    const elsewhere = index.root.children.find(
+      (c) => c.key !== proposing.key && !c.children.length,
+    )!;
+    expect(quizCards(wiki, source, elsewhere)).toEqual([]);
   });
 
   it("shows only the branch of the active item, its siblings and its children", () => {

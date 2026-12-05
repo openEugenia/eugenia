@@ -17,7 +17,10 @@
  * This module has no React dependency: it builds the visible items and their positions.
  */
 import {
+  flashcardsUnder,
   hierarchyAncestors,
+  indexKnowledge,
+  knowledgeKey,
   markdownToText,
   truncate,
   type DiscussionKind,
@@ -282,7 +285,9 @@ export function pageRoute(
 }
 
 type Child =
-  | { kind: "page"; node: WikiNode }
+  /** `alias`: shown again here, its identifiers prefixed (a source in the sources of an element,
+   * a knowledge item of the wiki under the part of an index that proposed it). */
+  | { kind: "page"; node: WikiNode; alias?: boolean }
   | { kind: "library"; node: WikiNode }
   | { kind: "group"; group: GroupKind; owner: WikiNode; count: number }
   | { kind: "section"; source: WikiNode; section: SourceIndexNode }
@@ -301,13 +306,73 @@ function threadWith(
   return pending?.conversation === conversation ? [...thread, pending.data] : thread;
 }
 
-/** The knowledge proposed by a part of an index, each with its rank. */
-function proposals(source: WikiNode, section: SourceIndexNode): Child[] {
-  return section.knowledge.map((candidate, n) => ({
-    kind: "proposal" as const,
-    proposal: { source, key: section.key, n, candidate },
-    card: false,
-  }));
+/** The knowledge items of the wiki drawn from a source (extracted from it, or citing it). */
+export function drawnFrom(
+  derived: Pick<Derived, "tree"> & Partial<Pick<Derived, "knowledgeBySource">>,
+  sourceId: string,
+): WikiNode[] {
+  const { tree } = derived;
+  const ids = derived.knowledgeBySource
+    ? (derived.knowledgeBySource.get(sourceId) ?? [])
+    : [...tree.nodes.values()]
+        .filter(
+          (n) =>
+            n.type === "knowledge" && (n.extractedFrom === sourceId || n.refs.includes(sourceId)),
+        )
+        .map((n) => n.id);
+  return ids.map((id) => tree.nodes.get(id)).filter((n): n is WikiNode => n?.type === "knowledge");
+}
+
+/**
+ * The flashcards a quiz reviews: those of a branch of the wiki; for a source, those of the
+ * knowledge of the wiki drawn from it — the same knowledge, reviewed from the source — and, for a
+ * part of its index (`section`), those of the knowledge it proposed.
+ */
+export function quizCards(
+  derived: Pick<Derived, "tree"> & Partial<Pick<Derived, "knowledgeBySource">>,
+  node: WikiNode,
+  section?: SourceIndexNode,
+): WikiNode[] {
+  const { tree } = derived;
+  if (node.type !== "source") return flashcardsUnder(tree, node.id);
+  let knowledge = drawnFrom(derived, node.id);
+  if (section) {
+    const proposed = new Set(indexKnowledge(section).map((k) => knowledgeKey(k.candidate.title)));
+    knowledge = knowledge.filter((k) => proposed.has(knowledgeKey(k.title)));
+  }
+  return knowledge.flatMap((k) =>
+    k.childIds
+      .map((id) => tree.nodes.get(id))
+      .filter((n): n is WikiNode => n?.type === "flashcard"),
+  );
+}
+
+/**
+ * The knowledge item of the wiki a proposal of the index of a source became, if it was added:
+ * drawn from the source, with the same title.
+ */
+export function addedAs(drawn: readonly WikiNode[], title: string): WikiNode | undefined {
+  const key = knowledgeKey(title);
+  return drawn.find((n) => knowledgeKey(n.title) === key);
+}
+
+/**
+ * The knowledge proposed by a part of an index, each with its rank: the knowledge item of the
+ * wiki itself once it is added (the same, with its flashcards, its mastery, its quizzes), else the
+ * proposal, to add.
+ */
+function proposals(derived: Derived, source: WikiNode, section: SourceIndexNode): Child[] {
+  const drawn = drawnFrom(derived, source.id);
+  return section.knowledge.map((candidate, n) => {
+    const added = addedAs(drawn, candidate.title);
+    return added
+      ? { kind: "page" as const, node: added, alias: true }
+      : {
+          kind: "proposal" as const,
+          proposal: { source, key: section.key, n, candidate },
+          card: false,
+        };
+  });
 }
 
 /** Children of an element, in display order: its sources, its sub-elements, its discussions. */
@@ -408,7 +473,7 @@ function childrenOf(
           source,
           section,
         })),
-        ...(index ? proposals(source, index) : []),
+        ...(index ? proposals(derived, source, index) : []),
       ]);
     }
     case "section":
@@ -418,7 +483,7 @@ function childrenOf(
           source: item.source!,
           section,
         })),
-        ...proposals(item.source!, item.section!),
+        ...proposals(derived, item.source!, item.section!),
       ];
     case "proposal": {
       // Its flashcard, when the index proposes one.
@@ -430,7 +495,11 @@ function childrenOf(
     case "group": {
       const { kind, owner } = item.group!;
       if (kind === "sources")
-        return sourcesOf(derived, owner).map((node) => ({ kind: "page" as const, node }));
+        return sourcesOf(derived, owner).map((node) => ({
+          kind: "page" as const,
+          node,
+          alias: true,
+        }));
       return discussionsOf(derived, owner.id).map((entry) => ({
         kind: "discussion" as const,
         entry,
@@ -566,8 +635,12 @@ export function buildGraph(
       edges.push({ id: `${base.parentId}->${id}`, source: base.parentId, target: id });
     if (!open) return;
     // Under the sources of an element (not the library), the identifiers take its prefix.
-    const inner = base.kind === "group" && base.group!.kind === "sources" ? `${id}~` : prefix;
-    for (const child of known) visit(baseOf(derived, child, id), inner, depth + 1);
+    // A child shown again here (an alias) prefixes its identifiers, and those of its subtree,
+    // with the identifier of its parent.
+    for (const child of known) {
+      const alias = child.kind === "page" && child.alias === true;
+      visit(baseOf(derived, child, id), alias ? `${id}~` : prefix, depth + 1);
+    }
   };
   visit({ ref: root.id, kind: "category", title: root.title, parentId: null, node: root }, "", 0);
   return { items, edges };
@@ -585,17 +658,29 @@ export function graphPath(
   pending: GraphMessage | null = null,
 ): string[] | null {
   const { tree, hierarchy } = derived;
-  // In the sources of an element: the branch of the group, then that of the source in the
-  // library from the source down, prefixed.
-  const tilde = id.indexOf("~");
+  // An element shown again (`<parent>~<identifier>`): the branch of its parent, then its own
+  // from it down, prefixed — a source in the sources of an element, a knowledge item of the wiki
+  // under the part of an index that proposed it.
+  const tilde = id.lastIndexOf("~");
   if (tilde > 0) {
-    const group = id.slice(0, tilde);
-    const above = group.startsWith("sources:") ? graphPath(derived, group, pending) : null;
+    const mount = id.slice(0, tilde);
+    const above = graphPath(derived, mount, pending);
     const below = graphPath(derived, id.slice(tilde + 1), pending);
-    if (!above || !below || below[1] !== tree.libraryId) return null;
-    const owner = tree.nodes.get(group.slice("sources:".length))!;
-    if (!sourcesOf(derived, owner).some((s) => s.id === below[2])) return null;
-    return [...above, ...below.slice(2).map((step) => `${group}~${step}`)];
+    if (!above || !below) return null;
+    const local = mount.slice(mount.lastIndexOf("~") + 1);
+    let start: string | undefined;
+    if (local.startsWith("sources:")) {
+      const owner = tree.nodes.get(local.slice("sources:".length));
+      start = below[1] === tree.libraryId ? below[2] : undefined;
+      if (!owner || !sourcesOf(derived, owner).some((s) => s.id === start)) return null;
+    } else {
+      const source = local.split("#")[0]!;
+      start = below.find((step) => tree.nodes.get(step)?.type === "knowledge");
+      const knowledge = start ? tree.nodes.get(start) : undefined;
+      if (!knowledge || !(knowledge.extractedFrom === source || knowledge.refs.includes(source)))
+        return null;
+    }
+    return [...above, ...below.slice(below.indexOf(start!)).map((step) => `${mount}~${step}`)];
   }
   if (id === tree.libraryId) return [tree.rootId, tree.libraryId];
   for (const kind of ["sources", "discussions"] as const) {

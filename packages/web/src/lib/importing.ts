@@ -1,11 +1,14 @@
 /**
  * A file added to the library from the graph (§8.1): a recording, a PDF or a text becomes a
- * source — its text (a recording transcribed into plain text, the text of a PDF) as its content,
- * the file itself kept beside it as its original (a personal file, never published) —, filed in
- * a category if given, saved in one commit, then indexed like any other source.
+ * source, its text as its content, filed in a category if given, saved in one commit, then
+ * indexed like any other source. A recording, whatever its size, is only transcribed into plain
+ * text: the recording itself is never kept in the repository (beyond what the transcription
+ * model takes at once, it is cut into parts, transcribed one after the other). A PDF or a text is
+ * kept beside its source, as its original (a personal file, never published).
  */
 import { createPage, joinPath, type FileChange, type SourceKind } from "@openeugenia/core";
 import { transcriptionProvider } from "./ai.ts";
+import { audioDuration, audioLimits, needsParts, splitAudio } from "./audio.ts";
 import { fileToBase64, safeFileName } from "./files.ts";
 import { autoIndex } from "./indexing.ts";
 import { useWiki } from "../store/wiki.ts";
@@ -17,7 +20,10 @@ const AUDIO = /\.(mp3|m4a|wav|ogg|oga|opus|flac|aac|webm|weba|mp4|mpeg|mpga)$/i;
 export const IMPORT_ACCEPT =
   "audio/*,.mp3,.m4a,.wav,.ogg,.opus,.flac,.aac,.webm,application/pdf,.pdf,text/plain,.txt,.md";
 
-/** Beyond this size, a file is not kept in the repository (GitHub refuses 100 MB). */
+/**
+ * Beyond this size, a file is not kept in the repository (GitHub refuses 100 MB): a PDF or a
+ * text (a recording is not kept).
+ */
 export const MAX_IMPORT_BYTES = 50 * 1024 * 1024;
 
 export type ImportKind = "audio" | "pdf" | "text";
@@ -30,7 +36,7 @@ export function importKind(file: Pick<File, "name" | "type">): ImportKind | null
 }
 
 /** What the import is doing, for the user. */
-export type ImportStep = "reading" | "transcribing" | "saving";
+export type ImportStep = "reading" | "splitting" | "transcribing" | "saving";
 
 /** The title of a source from its file name: without its extension, its separators as spaces. */
 export function titleFromFileName(name: string): string {
@@ -41,17 +47,46 @@ export function titleFromFileName(name: string): string {
 }
 
 /**
+ * The text of a recording: transcribed at once, or part after part when it is longer or larger
+ * than what the model takes at once (`onStep`: the part being transcribed, `2/7`).
+ */
+async function transcribe(
+  file: File,
+  isPrivate: boolean,
+  onStep?: (step: ImportStep, detail?: string) => void,
+): Promise<string> {
+  const { AIError, transcribeAudio, transcriptParagraphs } = await import("@openeugenia/ai");
+  const provider = await transcriptionProvider(isPrivate);
+  const limits = audioLimits(provider.info.label);
+  if (!needsParts(file.size, await audioDuration(file), limits)) {
+    onStep?.("transcribing");
+    return transcribeAudio(provider, file, { name: file.name });
+  }
+  if (!provider.transcribe) return transcribeAudio(provider, file);
+  onStep?.("splitting");
+  const parts = await splitAudio(file);
+  const texts: string[] = [];
+  for (const [i, part] of parts.entries()) {
+    onStep?.("transcribing", `${i + 1}/${parts.length}`);
+    texts.push(await provider.transcribe(part, { name: `part-${i + 1}.wav` }));
+  }
+  const text = texts.join(" ").trim();
+  if (!text) throw new AIError("invalid_output", "Nothing was understood in this recording.");
+  return transcriptParagraphs(text);
+}
+
+/**
  * Adds a file to the library as a source (filed in `category`, if given): its text read (a
- * recording transcribed), the file kept beside it; saved in one commit, then indexed. Returns the
- * identifier of the new source.
+ * recording transcribed, and not kept), a PDF or a text kept beside it; saved in one commit, then
+ * indexed. Returns the identifier of the new source.
  */
 export async function importSourceFile(
   file: File,
-  options: { category?: string; onStep?(step: ImportStep): void } = {},
+  options: { category?: string; onStep?(step: ImportStep, detail?: string): void } = {},
 ): Promise<string> {
   const kind = importKind(file);
   if (!kind) throw new Error(`"${file.name}": only recordings, PDFs and texts can be added.`);
-  if (file.size > MAX_IMPORT_BYTES) {
+  if (kind !== "audio" && file.size > MAX_IMPORT_BYTES) {
     throw new Error(
       `"${file.name}" is too large (${Math.round(file.size / 1024 / 1024)} MB): at most ${MAX_IMPORT_BYTES / 1024 / 1024} MB can be kept in your repository.`,
     );
@@ -61,25 +96,26 @@ export async function importSourceFile(
   const library = workspace.tree.nodes.get(workspace.tree.libraryId)!;
   // A new source is private unless the library and the configuration say otherwise.
   const isPrivate = !(library.isPublic && workspace.config.default_visibility === "public");
-  options.onStep?.(kind === "audio" ? "transcribing" : "reading");
   let text: string;
   let sourceKind: SourceKind;
   if (kind === "audio") {
-    const { transcribeAudio } = await import("@openeugenia/ai");
-    text = await transcribeAudio(await transcriptionProvider(isPrivate), file, { name: file.name });
+    text = await transcribe(file, isPrivate, options.onStep);
     sourceKind = "audio";
   } else if (kind === "pdf") {
+    options.onStep?.("reading");
     const { pdfToText } = await import("./pdf.ts");
     text = (await pdfToText(file)).text;
     sourceKind = "document";
   } else {
+    options.onStep?.("reading");
     text = (await file.text()).trim();
     sourceKind = "document";
   }
   options.onStep?.("saving");
   const { workspace: ws, stage, commit } = useWiki.getState();
   if (!ws) throw new Error("No wiki open.");
-  const fileName = safeFileName(file.name);
+  // The original is kept beside a PDF or a text; a recording only leaves its transcription.
+  const fileName = kind === "audio" ? undefined : safeFileName(file.name);
   const title = titleFromFileName(file.name);
   const page = createPage(ws, {
     parentPath: library.path,
@@ -87,16 +123,20 @@ export async function importSourceFile(
     title,
     type: "source",
     kind: sourceKind,
-    file: fileName,
+    ...(fileName ? { file: fileName } : {}),
     ...(options.category && options.category !== ws.tree.rootId
       ? { category: options.category }
       : {}),
     body: text,
   });
-  const changes: FileChange[] = [
-    page.change,
-    { op: "write-binary", path: joinPath(page.path, fileName), base64: await fileToBase64(file) },
-  ];
+  const changes: FileChange[] = [page.change];
+  if (fileName) {
+    changes.push({
+      op: "write-binary",
+      path: joinPath(page.path, fileName),
+      base64: await fileToBase64(file),
+    });
+  }
   const message = `Source — ${title}`;
   await stage(changes, message);
   await commit(

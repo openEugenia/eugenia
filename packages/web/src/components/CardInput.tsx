@@ -1,15 +1,17 @@
 /**
  * The input of the active card of the graph (§9.2, view 0): what is written there goes to Eugenia
- * about that element. Enter does what is most natural for it — discuss a page (the conversation
- * starts under it), answer a flashcard (judged at once, the answer added under it), reply to a
- * discussion or under a message; save a note without an AI; ask a question for a reader; in the
- * library, search its sources; in the discussions of a page, start a new one. Every other action
- * is a command (`/quiz`, `/ask`, `/note`, `/extract`, `/import`, `/add`, `/review`, `/edit`,
- * `/move`, `/delete`, `/page`…), listed as soon as `/` is typed — or by the `/`
- * button beside the input, which then applies the command chosen to what is typed. A long text
- * pasted into a category offers to extract its knowledge. What is typed stays with the element
- * until it is sent (a draft). The activities open in the window over the graph, the message
- * already sent.
+ * about that element — every element can start a discussion: a page, a knowledge item or a
+ * flashcard to add (about its source), an answer (about its flashcard), a group (about its page).
+ * Enter does what is most natural for it — discuss (the conversation starts in the discussions of
+ * the page), answer a flashcard (judged at once, the answer added under it), reply to a discussion
+ * or under a message; save a note without an AI; ask a question for a reader; in the library,
+ * search its sources. As soon as the input has the focus, its commands are listed under it, over
+ * the graph (`/quiz`, `/ask`, `/note`, `/extract`, `/import`, `/add`, `/review`, `/edit`,
+ * `/move`, `/delete`, `/page`…): the arrow keys choose one, typing `/` filters them; they step
+ * aside while a message is written (`/note …` still sends one as a note). Once a message is sent,
+ * or with Escape, the graph has the keys again. A long text pasted into a category offers to extract its knowledge. What is
+ * typed stays with the element until it is sent (a draft). The activities open in the window over
+ * the graph, the message already sent.
  */
 import {
   useEffect,
@@ -49,7 +51,17 @@ import {
   type WikiNode,
 } from "@openeugenia/core";
 import { addProposedKnowledge } from "../lib/indexing.ts";
-import { answerGraphId, answersOf, libraryChildren, type GraphItem } from "../lib/graph.ts";
+import {
+  addedAs,
+  answerGraphId,
+  answersOf,
+  drawnFrom,
+  libraryChildren,
+  quizCards,
+  sectionGraphId,
+  type GraphItem,
+} from "../lib/graph.ts";
+import type { Route } from "../lib/router.ts";
 import type { Derived } from "../lib/workspace.ts";
 import { formatPercent, plural } from "../lib/format.ts";
 import { useDerived } from "../lib/hooks.ts";
@@ -69,6 +81,23 @@ import { useWiki } from "../store/wiki.ts";
 import { Spinner } from "./common.tsx";
 import { useGraph, type CardInputHandle } from "./GraphContext.ts";
 import { Markdown } from "./Markdown.tsx";
+
+/**
+ * Adds a knowledge item proposed by an index (and its flashcard) to the wiki, then shows it: the
+ * same knowledge item as in the wiki, under the part of the index that proposed it.
+ */
+export async function addProposal(item: GraphItem, reveal: (id: string) => boolean): Promise<void> {
+  const proposal = item.proposal!;
+  const { source, key, candidate } = proposal;
+  const added = await addProposedKnowledge(source.id, key, candidate.title);
+  toast(`${plural(added, "knowledge item")} added to your wiki.`, "success");
+  const derived = useWiki.getState().derived;
+  const knowledge = derived && addedAs(drawnFrom(derived, source.id), candidate.title);
+  if (!knowledge) return;
+  // (The part of the index, with the prefix of the card when it is shown again elsewhere.)
+  const prefix = item.id.slice(0, item.id.length - item.ref.length);
+  reveal(`${prefix}${key ? sectionGraphId(source.id, key) : source.id}~${knowledge.id}`);
+}
 
 /** What Enter does with the text typed. */
 type Verb = "discuss" | "reply" | "answer" | "note" | "ask" | "search";
@@ -152,11 +181,10 @@ export function CardInput({ item }: { item: GraphItem }) {
   const draftKey = `${workspace}:${item.id}`;
   const searching = item.kind === "library";
   const [text, setText] = useState(() => (searching ? libraryQuery : (drafts.get(draftKey) ?? "")));
-  // The list of the commands: its highlighted one; closed by Escape until the text changes.
-  const [highlight, setHighlight] = useState(0);
-  const [closed, setClosed] = useState(false);
-  // Every command listed (the `/` button), to apply to what is typed.
-  const [listAll, setListAll] = useState(false);
+  // The commands, listed while the input has the focus: the one chosen with the arrow keys (-1:
+  // none).
+  const [focused, setFocused] = useState(false);
+  const [highlight, setHighlight] = useState(-1);
   const [offer, setOffer] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const answer = useRef<AnswerHandle | null>(null);
@@ -165,10 +193,12 @@ export function CardInput({ item }: { item: GraphItem }) {
   const tree = derived.tree;
   const proposal = item.proposal;
   const group = item.group;
+  // The page a discussion started here is about: the element, the source of a proposal, the
+  // flashcard of an answer, the page of a group.
   const page =
-    item.kind === "library" || proposal
+    item.kind === "library"
       ? undefined
-      : (item.source ?? item.card ?? item.node ?? group?.owner);
+      : (item.source ?? item.card ?? item.node ?? group?.owner ?? proposal?.source);
   // (A group speaks for the page it belongs to.)
   const name = group ? group.owner.title : item.title;
   const title = short(name);
@@ -176,21 +206,35 @@ export function CardInput({ item }: { item: GraphItem }) {
   const own = !group && !proposal && item.kind !== "answer";
   const record = page?.type === "source" && !owner && !page.isPublic && !page.virtual;
   const scope = categoryOf(derived, item);
+  // A quiz: of a branch of the wiki, of a knowledge item, or of the knowledge of the wiki drawn
+  // from a source (from a part of its index) — the same knowledge, reviewed from the source.
+  const quizSource =
+    item.kind === "source" ? item.node : item.kind === "section" ? item.source : undefined;
   const quizNode =
-    item.kind === "category" || item.kind === "knowledge"
+    quizSource ??
+    (item.kind === "category" || item.kind === "knowledge"
       ? item.node
       : (item.kind === "flashcard" || item.kind === "answer") && (item.node ?? item.card)
         ? knowledgeOf(tree, (item.node ?? item.card)!)
-        : undefined;
-  const cards = quizNode ? flashcardsUnder(tree, quizNode.id).length : 0;
-  const level = quizNode ? mastery.get(quizNode.id)?.value : undefined;
+        : undefined);
+  const quizRoute: Route | undefined = quizNode && {
+    name: "quiz",
+    id: quizNode.id,
+    ...(item.kind === "section" && item.section ? { section: item.section.key } : {}),
+  };
+  const cards = quizSource
+    ? quizCards(derived, quizSource, item.kind === "section" ? item.section : undefined).length
+    : quizNode
+      ? flashcardsUnder(tree, quizNode.id).length
+      : 0;
+  const level = quizNode && item.kind !== "section" ? mastery.get(quizNode.id)?.value : undefined;
   const due = level !== undefined && level < threshold;
   const conversation = item.discussion?.path ?? item.message?.conversation;
   const pending = item.message?.pending === true;
 
   const verb: Verb | null = searching
     ? "search"
-    : item.kind === "answer" || pending || proposal || group?.kind === "sources"
+    : pending
       ? null
       : item.kind === "flashcard"
         ? editable
@@ -210,6 +254,13 @@ export function CardInput({ item }: { item: GraphItem }) {
               ? "ask"
               : null;
 
+  /** What is written from a proposal or an answer names it: the discussion is about its page. */
+  const about = (typed: string): string =>
+    proposal
+      ? `About the knowledge to add “${proposal.candidate.title}”: ${typed}`
+      : item.kind === "answer"
+        ? `About my answer “${item.title}”: ${typed}`
+        : typed;
   /** A question asked from an element that is not the category it is asked in names it. */
   const question = (typed: string): string =>
     scope.id === (page?.id ?? item.id) ? typed : `About “${name}”: ${typed}`;
@@ -245,16 +296,16 @@ export function CardInput({ item }: { item: GraphItem }) {
     (group?.kind === "sources" && group.owner.type === "category");
 
   const actions: Action[] = [];
-  if (owner && editable && quizNode && cards > 0)
+  if (owner && editable && quizRoute && quizNode && cards > 0)
     actions.push({
       command: "quiz",
-      description: `Review the ${plural(cards, "flashcard")} of “${short(quizNode.title)}”${
-        level !== undefined ? ` (mastery ${formatPercent(level)})` : ""
-      }`,
+      description: `Review the ${plural(cards, "flashcard")} of “${short(
+        item.kind === "section" ? item.title : quizNode.title,
+      )}”${level !== undefined ? ` (mastery ${formatPercent(level)})` : ""}`,
       icon: <GraduationCap aria-hidden="true" />,
       takesText: false,
       due,
-      run: () => openActivity({ name: "quiz", id: quizNode.id }, { start: true }),
+      run: () => openActivity(quizRoute, { start: true }),
     });
   if (editable && item.kind === "flashcard" && item.node)
     actions.push({
@@ -308,9 +359,9 @@ export function CardInput({ item }: { item: GraphItem }) {
       icon: <Plus aria-hidden="true" />,
       takesText: false,
       run: () =>
-        void addProposedKnowledge(proposal.source.id, proposal.key, proposal.candidate.title)
-          .then((n) => toast(`${plural(n, "knowledge item")} added to your wiki.`, "success"))
-          .catch((error: unknown) => toast(errorMessage(error), "error")),
+        void addProposal(item, reveal).catch((error: unknown) =>
+          toast(errorMessage(error), "error"),
+        ),
     });
   // The knowledge proposed by an index (a part of it), reviewed before it is added.
   const reviewed = proposal
@@ -446,31 +497,30 @@ export function CardInput({ item }: { item: GraphItem }) {
   /** The text, kept as the draft of this element (in the library, its search). */
   const change = (next: string): void => {
     setText(next);
-    setClosed(false);
-    setHighlight(0);
     if (searching) {
       if (!next.startsWith("/")) setLibraryQuery(next);
     } else if (next) drafts.set(draftKey, next);
     else drafts.delete(draftKey);
     if (!longText(next)) setOffer(false);
-    if (next.startsWith("/")) setListAll(false);
+    setHighlight(-1);
   };
   const clear = (): void => change("");
 
-  // The list of the commands, while the first word is being typed after `/` (or every one of
-  // them, from the button).
-  const listed = /^\/\S*$/.test(text) && !closed;
-  const matches = listAll
-    ? actions
-    : listed
-      ? actions.filter((a) => a.command.startsWith(text.slice(1).toLowerCase()))
-      : [];
-  const open = (listed || listAll) && matches.length > 0;
-  const chosen = matches[Math.min(highlight, matches.length - 1)];
+  // The commands, listed while the input has the focus and nothing is typed yet — or the word
+  // typed after `/`, those that begin with it; not while a message is written (they would cover
+  // what is under the input).
+  const slashed = /^\/\S*$/.test(text);
+  const matches = slashed
+    ? actions.filter((a) => a.command.startsWith(text.slice(1).toLowerCase()))
+    : actions;
+  const open = focused && matches.length > 0 && (text === "" || slashed);
+  // The arrow keys choose one in an empty input, or after `/` (the first one at once).
+  const navigable = text === "" || slashed;
+  const at = slashed ? Math.max(0, highlight) : highlight;
+  const chosen = open && navigable ? matches[Math.min(at, matches.length - 1)] : undefined;
 
   const choose = (action: Action): void => {
-    const typed = listAll ? text.trim() : "";
-    setListAll(false);
+    const typed = text.startsWith("/") ? "" : text.trim();
     if (action.takesText && !typed) {
       change(`/${action.command} `);
       field.current?.focus();
@@ -486,7 +536,7 @@ export function CardInput({ item }: { item: GraphItem }) {
   };
 
   const submit = (): void => {
-    if (open && chosen) return choose(chosen);
+    if (chosen) return choose(chosen);
     const value = text.trim();
     const command = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(value);
     const action = command && actions.find((a) => a.command === command[1]!.toLowerCase());
@@ -504,18 +554,20 @@ export function CardInput({ item }: { item: GraphItem }) {
     }
     if (!value) return;
     clear();
+    // Sent: the graph has the keys again (what follows shows under the card, or elsewhere).
+    leave();
     switch (verb) {
       case "answer":
         answer.current?.answer(value);
         break;
       case "discuss":
-        discuss(page!.id, value);
+        discuss(page!.id, about(value));
         break;
       case "reply":
         reply(conversation!, value, item.message?.data.id);
         break;
       case "note":
-        void note(value);
+        void note(about(value));
         break;
       case "ask":
         leave();
@@ -526,25 +578,21 @@ export function CardInput({ item }: { item: GraphItem }) {
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.nativeEvent.isComposing) return;
-    if (open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-      const step = event.key === "ArrowDown" ? 1 : -1;
-      setHighlight(
-        (h) => (Math.min(h, matches.length - 1) + step + matches.length) % matches.length,
-      );
+    if (open && navigable && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      const n = matches.length;
+      const from = Math.min(at, n - 1);
+      setHighlight(event.key === "ArrowDown" ? (from + 1) % n : from <= 0 ? n - 1 : from - 1);
       event.preventDefault();
-    } else if (open && event.key === "Tab" && chosen) {
+    } else if (event.key === "Tab" && chosen) {
       choose(chosen);
       event.preventDefault();
     } else if (event.key === "Enter" && !event.shiftKey) {
       submit();
       event.preventDefault();
     } else if (event.key === "Escape") {
-      // The list closes first; in the library, the search is cleared; then the graph has the
-      // keys again (the text stays).
-      if (open) {
-        setClosed(true);
-        setListAll(false);
-      } else if (searching && text) clear();
+      // In the library, the search is cleared first; then the graph has the keys again (the text
+      // stays, the commands are no longer listed).
+      if (searching && text) clear();
       else field.current?.closest<HTMLElement>(".react-flow__node")?.focus({ preventScroll: true });
       event.preventDefault();
       event.stopPropagation();
@@ -593,25 +641,9 @@ export function CardInput({ item }: { item: GraphItem }) {
    */
   const leave = (): void => field.current?.blur();
 
-  /** The `/` button: a slash in an empty input; with a text, every command, to apply to it. */
-  const slash = (): void => {
-    if (!text.trim() || text.startsWith("/")) {
-      change("/");
-    } else {
-      setListAll((v) => !v);
-      setHighlight(0);
-      setClosed(false);
-    }
-    field.current?.focus({ preventScroll: true });
-  };
-
   const flashcard = item.kind === "flashcard" && item.node && verb === "answer";
-  if (!verb) {
-    // No input (an answer, a message being written, a reader without an AI): its commands only.
-    return actions.length > 1 ? (
-      <CommandsOnly actions={actions} label={`Commands of ${name}`} />
-    ) : null;
-  }
+  // (A message being written, a reader without an AI: no input.)
+  if (!verb) return null;
   const extract = actions.find((a) => a.command === "extract" && a.takesText);
   const label: Record<Verb, string> = {
     discuss: `Write to Eugenia about ${name}`,
@@ -622,7 +654,13 @@ export function CardInput({ item }: { item: GraphItem }) {
     search: "Search the library",
   };
   const placeholder: Record<Verb, string> = {
-    discuss: group ? `A new discussion on “${title}”…` : `Discuss “${title}” with Eugenia…`,
+    discuss: group
+      ? `A new discussion on “${title}”…`
+      : proposal
+        ? `Discuss this knowledge with Eugenia…`
+        : item.kind === "answer"
+          ? "Discuss this answer with Eugenia…"
+          : `Discuss “${title}” with Eugenia…`,
     reply: item.message
       ? item.message.data.role === "eugenia"
         ? "Reply to Eugenia…"
@@ -636,63 +674,65 @@ export function CardInput({ item }: { item: GraphItem }) {
 
   return (
     <div className="card-input nodrag nopan nowheel">
-      <div className="card-input__field">
-        <button
-          type="button"
-          className="oe-button oe-button--ghost oe-button--sm icon-only card-input__slash"
-          aria-label="Commands"
-          aria-expanded={open}
-          title="Commands (/)"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={slash}
-        >
-          /
-        </button>
-        <textarea
-          ref={field}
-          className="card-input__text"
-          rows={1}
-          value={text}
-          aria-label={label[verb]}
-          placeholder={placeholder[verb]}
-          aria-autocomplete="list"
-          aria-controls={open ? listId : undefined}
-          aria-activedescendant={open && chosen ? `${listId}-${chosen.command}` : undefined}
-          onChange={(e) => change(e.target.value)}
-          onKeyDown={onKeyDown}
-          onPaste={onPaste}
-        />
-        <button
-          type="button"
-          className="oe-button oe-button--ghost oe-button--sm icon-only"
-          aria-label={SEND_LABELS[verb]}
-          title={`${SEND_LABELS[verb]} (Enter)`}
-          disabled={verb === "reply" && answering}
-          onClick={submit}
-        >
-          <SendHorizontal aria-hidden="true" />
-        </button>
+      <div className="card-input__box">
+        <div className="card-input__field">
+          <textarea
+            ref={field}
+            className="card-input__text"
+            rows={1}
+            value={text}
+            aria-label={label[verb]}
+            placeholder={placeholder[verb]}
+            aria-autocomplete="list"
+            aria-expanded={open}
+            aria-controls={open ? listId : undefined}
+            aria-activedescendant={chosen ? `${listId}-${chosen.command}` : undefined}
+            onFocus={() => setFocused(true)}
+            onBlur={() => {
+              setFocused(false);
+              setHighlight(-1);
+            }}
+            onChange={(e) => change(e.target.value)}
+            onKeyDown={onKeyDown}
+            onPaste={onPaste}
+          />
+          <button
+            type="button"
+            className="oe-button oe-button--ghost oe-button--sm icon-only"
+            aria-label={SEND_LABELS[verb]}
+            title={`${SEND_LABELS[verb]} (Enter)`}
+            disabled={verb === "reply" && answering}
+            onClick={submit}
+          >
+            <SendHorizontal aria-hidden="true" />
+          </button>
+        </div>
+        {open && (
+          <ul
+            className="card-input__commands nowheel"
+            id={listId}
+            role="listbox"
+            aria-label="Commands"
+          >
+            {matches.map((a) => (
+              <li
+                key={a.command}
+                id={`${listId}-${a.command}`}
+                role="option"
+                aria-selected={a === chosen}
+                className={`card-input__command${a.due ? " is-due" : ""}`}
+                onMouseDown={(e) => {
+                  // Keeps the cursor in the input.
+                  e.preventDefault();
+                  choose(a);
+                }}
+              >
+                {a.icon} <code>/{a.command}</code> <span className="muted">{a.description}</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
-      {open && (
-        <ul className="card-input__commands" id={listId} role="listbox" aria-label="Commands">
-          {matches.map((a) => (
-            <li
-              key={a.command}
-              id={`${listId}-${a.command}`}
-              role="option"
-              aria-selected={a === chosen}
-              className={`card-input__command${a.due ? " is-due" : ""}`}
-              onMouseDown={(e) => {
-                // Keeps the cursor in the input.
-                e.preventDefault();
-                choose(a);
-              }}
-            >
-              {a.icon} <code>/{a.command}</code> <span className="muted">{a.description}</span>
-            </li>
-          ))}
-        </ul>
-      )}
       {offer && extract && (
         <div className="card-input__offer" role="status">
           <span>A long text: extract its knowledge into “{title}”?</span>
@@ -719,45 +759,6 @@ export function CardInput({ item }: { item: GraphItem }) {
         </div>
       )}
       {flashcard && <FlashcardAnswer card={item.node!} ai={ai} handle={answer} />}
-    </div>
-  );
-}
-
-/** The commands of a card without an input, behind its `/` button. */
-function CommandsOnly({ actions, label }: { actions: Action[]; label: string }) {
-  const [open, setOpen] = useState(false);
-  const listId = useId();
-  return (
-    <div className="card-input nodrag nopan nowheel">
-      <button
-        type="button"
-        className="oe-button oe-button--ghost oe-button--sm card-input__slash card-input__slash--alone"
-        aria-label="Commands"
-        aria-expanded={open}
-        aria-controls={open ? listId : undefined}
-        title="Commands"
-        onClick={() => setOpen((v) => !v)}
-      >
-        /
-      </button>
-      {open && (
-        <ul className="card-input__commands" id={listId} aria-label={label}>
-          {actions.map((a) => (
-            <li key={a.command}>
-              <button
-                type="button"
-                className="card-input__command"
-                onClick={() => {
-                  setOpen(false);
-                  a.run("");
-                }}
-              >
-                {a.icon} <code>/{a.command}</code> <span className="muted">{a.description}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   );
 }

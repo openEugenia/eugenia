@@ -34,7 +34,11 @@ export type Route =
    * knowledge proposed by the index of a source (`.` for the whole index, or a section).
    */
   | { name: "extract"; id?: string; discussion?: string; index?: string }
-  | { name: "quiz"; id: string }
+  /**
+   * Quiz of a page: the flashcards of a branch of the wiki, or of the knowledge drawn from a
+   * source (`section`: from that part of its index).
+   */
+  | { name: "quiz"; id: string; section?: string }
   /**
    * Discussion: existing (`path`), or new, from a page (`about`) or not; `kind: "note"` for a
    * quick note.
@@ -115,7 +119,7 @@ function routeOf(path: string, query: URLSearchParams): Route {
             ...optional("index", query.get("index")),
           };
         case "quiz":
-          return { name: "quiz", id: second };
+          return { name: "quiz", id: second, ...optional("section", query.get("s")) };
         case "discuss":
           return { name: "discussion", about: second };
         case "note":
@@ -222,7 +226,7 @@ export function address(route: Route): string {
       return route.id ? `/n/${enc(route.id)}/extract${query}` : `/extract${query}`;
     }
     case "quiz":
-      return `/n/${enc(route.id)}/quiz`;
+      return `/n/${enc(route.id)}/quiz${queryString({ s: route.section })}`;
     case "discussion":
       if (route.path) return `/d?f=${enc(route.path)}`;
       if (route.about)

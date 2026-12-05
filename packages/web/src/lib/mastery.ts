@@ -1,5 +1,7 @@
 /** Mastery per branch, computed in a single walk of the tree. */
 import { currentMastery, dayNumber, type CardState, type WikiTree } from "@openeugenia/core";
+import { quizCards } from "./graph.ts";
+import type { Derived } from "./workspace.ts";
 
 export interface BranchMastery {
   value: number | undefined;
@@ -32,5 +34,31 @@ export function branchMasteryMap(
     return { sum, count };
   };
   if (tree.nodes.has(tree.rootId)) visit(tree.rootId);
+  return out;
+}
+
+/**
+ * The mastery of the sources too: that of the flashcards of the knowledge of the wiki drawn from
+ * each source (the same knowledge, reviewed from the source or from the wiki).
+ */
+export function withSourceMastery(
+  map: Map<string, BranchMastery>,
+  derived: Pick<Derived, "tree" | "knowledgeBySource">,
+  mastery: ReadonlyMap<string, CardState>,
+  day: number = dayNumber(Date.now()),
+): Map<string, BranchMastery> {
+  const out = new Map(map);
+  for (const node of derived.tree.nodes.values()) {
+    if (node.type !== "source") continue;
+    let sum = 0;
+    let count = 0;
+    for (const card of quizCards(derived, node)) {
+      const state = mastery.get(card.id);
+      if (!state) continue;
+      sum += currentMastery(state, day);
+      count++;
+    }
+    if (count > 0) out.set(node.id, { value: sum / count, count });
+  }
   return out;
 }

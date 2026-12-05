@@ -94,7 +94,7 @@ import { plural } from "../lib/format.ts";
 import { handOff, type Handoff } from "../lib/handoff.ts";
 import { useCanEdit, useDerived, useIsOwner } from "../lib/hooks.ts";
 import { IMPORT_ACCEPT, importKind, importSourceFile } from "../lib/importing.ts";
-import { branchMasteryMap } from "../lib/mastery.ts";
+import { branchMasteryMap, withSourceMastery } from "../lib/mastery.ts";
 import { hasAI } from "../lib/settings.ts";
 import {
   address,
@@ -901,7 +901,8 @@ function Graph({ state }: { state: GraphState }) {
       setImporting({ name: file.name, step: "reading" });
       importSourceFile(file, {
         ...(category ? { category } : {}),
-        onStep: (step) => setImporting({ name: file.name, step }),
+        onStep: (step, detail) =>
+          setImporting({ name: file.name, step, ...(detail ? { detail } : {}) }),
       })
         .then((id) => {
           const title = useWiki.getState().derived?.tree.nodes.get(id)?.title ?? file.name;
@@ -987,7 +988,10 @@ function Graph({ state }: { state: GraphState }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [move, openPage, activate]);
 
-  const mastery = useMemo(() => branchMasteryMap(tree, derived.mastery), [tree, derived.mastery]);
+  const mastery = useMemo(
+    () => withSourceMastery(branchMasteryMap(tree, derived.mastery), derived, derived.mastery),
+    [tree, derived, derived.mastery],
+  );
   const context = useMemo<GraphContextValue>(
     () => ({
       owner,

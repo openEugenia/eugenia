@@ -22,7 +22,8 @@ import {
   discussionEntries,
   newDiscussionDocument,
   newDiscussionPath,
-  quizOrder,
+  findIndexNode,
+  sortForQuiz,
   writeDiscussion,
   type CardState,
   type DiscussionDocument,
@@ -37,6 +38,8 @@ import { taskContext } from "../lib/ai.ts";
 import { formatPercent, plural } from "../lib/format.ts";
 import { peekHandoff, takeHandoff } from "../lib/handoff.ts";
 import { useCanEdit, useDerived, useReveal } from "../lib/hooks.ts";
+import { useSourceIndex } from "../lib/indexing.ts";
+import { quizCards } from "../lib/graph.ts";
 import { loadCard, type CardContent } from "../lib/quiz.ts";
 import { href } from "../lib/router.ts";
 import { hasAI } from "../lib/settings.ts";
@@ -102,12 +105,18 @@ function CardReference({
   );
 }
 
-export function QuizView({ id }: { id: string }) {
+export function QuizView({ id, section }: { id: string; section?: string }) {
   const derived = useDerived();
   const editable = useCanEdit();
   const settings = useSettings((s) => s.settings);
   const online = useWiki((s) => s.online);
   const node = derived.tree.nodes.get(id);
+  // From a part of the index of a source: the index, to know what it proposed.
+  const sourceIndex = useSourceIndex(section && node?.type === "source" ? node : undefined);
+  const part =
+    section && sourceIndex.index ? findIndexNode(sourceIndex.index.root, section) : undefined;
+  const ready = !section || !sourceIndex.loading;
+  const name = node ? (part && part.key ? `${node.title} › ${part.name}` : node.title) : "";
   const [phase, setPhase] = useState<"intro" | "running" | "finished">("intro");
   const [mode, setMode] = useState<"ai" | "self">(hasAI(settings) ? "ai" : "self");
   const [order, setOrder] = useState<WikiNode[]>([]);
@@ -124,20 +133,22 @@ export function QuizView({ id }: { id: string }) {
   const [states, setStates] = useState<Map<string, CardState>>(new Map());
   const [lastEvaluation, setLastEvaluation] = useState<Evaluation | null>(null);
   const latest = useReveal<HTMLDivElement>();
-  const live = useRef({ path, answered: 0, phase, title: node?.title ?? "" });
-  live.current = { path, answered: results.length, phase, title: node?.title ?? "" };
+  const live = useRef({ path, answered: 0, phase, title: name });
+  live.current = { path, answered: results.length, phase, title: name };
 
   // Opened from a card of the graph ("Quiz me"): the quiz starts at once, without its
   // introduction (the evaluation by Eugenia when an AI is set up, else the self-assessment).
-  const [handoff] = useState(() => peekHandoff({ name: "quiz", id }));
+  const [handoff] = useState(() =>
+    peekHandoff({ name: "quiz", id, ...(section ? { section } : {}) }),
+  );
   const begin = useRef<(() => void) | null>(null);
   useEffect(() => {
-    if (!handoff?.start) return;
+    if (!handoff?.start || !ready) return;
     const timer = setTimeout(() => {
       if (takeHandoff(handoff)) begin.current?.();
     }, 0);
     return () => clearTimeout(timer);
-  }, [handoff]);
+  }, [handoff, ready]);
 
   // Leaving the page during a quiz: the answers already given are committed.
   useEffect(
@@ -166,10 +177,10 @@ export function QuizView({ id }: { id: string }) {
     );
   const today = dayNumber(Date.now());
   const threshold = derived.config.mastery.reminder_threshold;
-  const cards = quizOrder(derived.tree, node.id, derived.mastery, today);
+  const cards = sortForQuiz(quizCards(derived, node, part), derived.mastery, today);
 
   const save = async (next: DiscussionDocument, quizPath: string): Promise<void> => {
-    await useWiki.getState().stage([writeDiscussion(quizPath, next)], `Quiz — ${node.title}`);
+    await useWiki.getState().stage([writeDiscussion(quizPath, next)], `Quiz — ${name}`);
   };
 
   const ask = async (i: number, list: WikiNode[], current: DiscussionDocument): Promise<void> => {
@@ -207,7 +218,7 @@ export function QuizView({ id }: { id: string }) {
   const start = async (): Promise<void> => {
     const workspace = useWiki.getState().workspace;
     if (!workspace || cards.length === 0) return;
-    const title = `Quiz — ${node.title}`;
+    const title = `Quiz — ${name}`;
     const quizPath = newDiscussionPath(workspace.config, title, discussionEntries(workspace));
     const fresh = newDiscussionDocument({
       title,
@@ -298,7 +309,7 @@ export function QuizView({ id }: { id: string }) {
     if (path && results.length > 0) {
       await useWiki
         .getState()
-        .commit(`Quiz — ${node.title} (${plural(results.length, "answer")})`, [path]);
+        .commit(`Quiz — ${name} (${plural(results.length, "answer")})`, [path]);
     }
     setPhase("finished");
   };
@@ -313,14 +324,16 @@ export function QuizView({ id }: { id: string }) {
   return (
     <div className="page">
       <Breadcrumb tree={derived.tree} node={node} />
-      <h1>Quiz — {node.title}</h1>
+      <h1>Quiz — {name}</h1>
 
-      {phase === "intro" && (
+      {phase === "intro" && !ready && <Spinner label="Loading the index" />}
+      {phase === "intro" && ready && (
         <section className="oe-card">
           {cards.length === 0 ? (
             <EmptyState title="No flashcard to review">
-              This branch does not contain any flashcard yet: add some to its atomic knowledge to
-              review it.
+              {node.type === "source"
+                ? "None of the knowledge of this source is in your wiki yet: add some to review it."
+                : "This branch does not contain any flashcard yet: add some to its atomic knowledge to review it."}
             </EmptyState>
           ) : (
             <>

@@ -48,7 +48,7 @@ import {
 } from "../lib/graph.ts";
 import { formatDate, formatPercent, plural } from "../lib/format.ts";
 import { openAttachment, useBinaryUrl, useCanEdit, useDerived, useText } from "../lib/hooks.ts";
-import { addProposedKnowledge, useSourceIndex } from "../lib/indexing.ts";
+import { useSourceIndex } from "../lib/indexing.ts";
 import { useTasks } from "../lib/tasks.ts";
 import { errorMessage, toast } from "../store/ui.ts";
 import { useWiki } from "../store/wiki.ts";
@@ -63,7 +63,7 @@ import {
   TypeIcon,
   UnsourcedBadge,
 } from "./common.tsx";
-import { CardInput } from "./CardInput.tsx";
+import { addProposal, CardInput } from "./CardInput.tsx";
 import { useGraph } from "./GraphContext.ts";
 import { Markdown } from "./Markdown.tsx";
 import { VisibilityToggle } from "./NodeActions.tsx";
@@ -197,7 +197,12 @@ function Summary({ item }: { item: GraphItem }) {
         return (
           <span>
             <Spinner small label="Adding a file" />{" "}
-            {importing.step === "transcribing" ? "Transcribing" : "Adding"} “{importing.name}”…
+            {importing.step === "transcribing"
+              ? "Transcribing"
+              : importing.step === "splitting"
+                ? "Cutting into parts"
+                : "Adding"}{" "}
+            “{importing.name}”{importing.detail ? ` (${importing.detail})` : ""}…
           </span>
         );
       }
@@ -561,8 +566,10 @@ function SectionContent({ source, section }: { source: WikiNode; section: Source
 }
 
 /** Adds a proposed knowledge item (and its flashcard) to the wiki, in one click. */
-function AddProposal({ proposal }: { proposal: GraphProposal }) {
+function AddProposal({ item }: { item: GraphItem }) {
   const editable = useCanEdit();
+  const { reveal } = useGraph();
+  const proposal = item.proposal!;
   const added = useProposalAdded(proposal);
   const [adding, setAdding] = useState(false);
   if (added) return <p className="muted small">This knowledge is in your wiki.</p>;
@@ -575,8 +582,7 @@ function AddProposal({ proposal }: { proposal: GraphProposal }) {
       onClick={(e) => {
         e.stopPropagation();
         setAdding(true);
-        addProposedKnowledge(proposal.source.id, proposal.key, proposal.candidate.title)
-          .then((n) => toast(`${plural(n, "knowledge item")} added to your wiki.`, "success"))
+        addProposal(item, reveal)
           .catch((error: unknown) => toast(errorMessage(error), "error"))
           .finally(() => setAdding(false));
       }}
@@ -586,7 +592,8 @@ function AddProposal({ proposal }: { proposal: GraphProposal }) {
   );
 }
 
-function ProposalContent({ proposal }: { proposal: GraphProposal }) {
+function ProposalContent({ item }: { item: GraphItem }) {
+  const proposal = item.proposal!;
   return (
     <>
       <div className="graph-card__text">
@@ -596,19 +603,20 @@ function ProposalContent({ proposal }: { proposal: GraphProposal }) {
           className="prose knowledge"
         />
       </div>
-      <AddProposal proposal={proposal} />
+      <AddProposal item={item} />
     </>
   );
 }
 
-function ProposedCardContent({ proposal }: { proposal: GraphProposal }) {
+function ProposedCardContent({ item }: { item: GraphItem }) {
+  const proposal = item.proposal!;
   return (
     <>
       <div className="graph-card__text">
         <span className="graph-card__label">Answer</span>
         <Markdown text={proposal.candidate.answer} path={proposal.source.indexPath} />
       </div>
-      <AddProposal proposal={proposal} />
+      <AddProposal item={item} />
     </>
   );
 }
@@ -635,9 +643,9 @@ function Content({ item }: { item: GraphItem }) {
     case "section":
       return <SectionContent source={item.source!} section={item.section!} />;
     case "proposal":
-      return <ProposalContent proposal={item.proposal!} />;
+      return <ProposalContent item={item} />;
     case "proposed-card":
-      return <ProposedCardContent proposal={item.proposal!} />;
+      return <ProposedCardContent item={item} />;
     case "discussion":
       return <DiscussionContent item={item} />;
     default:

@@ -27,6 +27,7 @@ describe("routes", () => {
     { name: "extract", id: "01ABC", index: "origins/lilitu" },
     { name: "extract", id: "01ABC", index: "." },
     { name: "quiz", id: "01ABC" },
+    { name: "quiz", id: "01SRC", section: "origins/lilitu" },
     { name: "discussion", path: "discussions/2026-01-01-1000-x.md" },
     { name: "discussion", about: "01ABC" },
     { name: "discussion", about: "01ABC", kind: "note" },

@@ -211,7 +211,19 @@ export function quizOrder(
   states: ReadonlyMap<string, CardState>,
   day: number = dayNumber(Date.now()),
 ): WikiNode[] {
-  const cards = flashcardsUnder(tree, nodeId);
+  return sortForQuiz(flashcardsUnder(tree, nodeId), states, day);
+}
+
+/**
+ * Flashcards in the order of a quiz: the least mastered first (those never reviewed last), then
+ * the longest unreviewed, then by title.
+ */
+export function sortForQuiz(
+  flashcards: readonly WikiNode[],
+  states: ReadonlyMap<string, CardState>,
+  day: number = dayNumber(Date.now()),
+): WikiNode[] {
+  const cards = [...flashcards];
   const value = (n: WikiNode): number => {
     const s = states.get(n.id);
     return s ? currentMastery(s, day) : Number.POSITIVE_INFINITY;

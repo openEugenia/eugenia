@@ -104,7 +104,13 @@ export function WikiRoute({ route }: { route: Route }) {
         />
       );
     case "quiz":
-      return <QuizView id={route.id} key={`quiz-${route.id}`} />;
+      return (
+        <QuizView
+          id={route.id}
+          {...(route.section ? { section: route.section } : {})}
+          key={`quiz-${route.id}-${route.section ?? ""}`}
+        />
+      );
     case "discussion":
       return (
         <DiscussionView
