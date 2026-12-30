@@ -33,6 +33,9 @@ importers:
       '@anthropic-ai/sdk':
         specifier: ^1.9.0
         version: 1.9.0(zod@4.6.7)
+      '@openeugenia/graphic-charter':
+        specifier: ^0.4.0
+        version: 0.4.0
       '@playwright/test':
         specifier: ^1.65.1
         version: 1.65.1
@@ -1070,6 +1073,9 @@ packages:
     peerDependencies:
       '@emnapi/core': ^1.7.1 || 2.0.0-beta.2
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2
+
+  '@openeugenia/graphic-charter@0.4.0':
+    resolution: {integrity: sha512-xbte4Du8vloOkKqI7c+Sc/6/O7t7EuEUKZ7kNgRK06u6XiyO2ugTk7kvZIrnPuqDuKSo34jrCF8SxdRryepM4g==}
 
   '@opentelemetry/api@1.10.0':
     resolution: {integrity: sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ==}
@@ -4132,6 +4138,8 @@ snapshots:
       '@emnapi/runtime': 2.0.0-beta.2
       '@tybys/wasm-util': 0.10.5
     optional: true
+
+  '@openeugenia/graphic-charter@0.4.0': {}
 
   '@opentelemetry/api@1.10.0': {}
 
