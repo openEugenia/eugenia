@@ -1,28 +1,22 @@
 /**
  * Conversations with Eugenia (§8.4, §5.6), wherever they are held (their view, the discussion
  * mode of the graph): her answer to a message — from the wiki only: what it says about the
- * message, then her answer, streamed —, and the messages saved, one file each: a new
- * conversation gets its folder and its index, a discussion of the earlier format is converted
- * first. The files wait to be saved: the discussions are saved together, every minute (see
+ * message, then her answer, streamed —, and the messages saved, each in the one it answers. The
+ * files wait to be saved: the discussions are saved together, every minute (see
  * `useDiscussionAutosave`), and when the user finishes.
  */
 import { useEffect } from "react";
 import {
-  convertDiscussion,
-  discussionEntries,
-  isConversationPath,
+  dirname,
   isUnder,
   librarySources,
-  messageNames,
-  newConversationPath,
   newDiscussionDocument,
+  newDiscussionPath,
   parsePage,
-  writeConversation,
-  writeMessages,
+  saveDiscussion,
   type DiscussionDocument,
   type DiscussionKind,
   type DiscussionMessage,
-  type FileChange,
   type WikiNode,
 } from "@openeugenia/core";
 import {
@@ -152,10 +146,8 @@ export function newConversation(
 }
 
 /**
- * Saves new messages of a conversation, one file each (they wait to be saved to the repository
- * with the other discussions). `path`: none for a new conversation (its folder and its index are
- * written too); a discussion of the earlier format is converted first (its messages then get
- * new identifiers: the conversation returned has them).
+ * Saves new messages of a conversation (they wait to be saved to the repository with the other
+ * discussions). `path`: none for a new conversation, which gets its folder.
  */
 export async function saveMessages(
   conversation: { path: string | null; doc: DiscussionDocument },
@@ -163,35 +155,14 @@ export async function saveMessages(
 ): Promise<{ path: string; doc: DiscussionDocument }> {
   const { workspace, derived, stage } = useWiki.getState();
   if (!workspace) throw new Error("No wiki open.");
-  const tree = derived?.tree ?? workspace.tree;
   const byId = derived?.discussionById ?? new Map();
-  const changes: FileChange[] = [];
-  let path = conversation.path;
-  let doc: DiscussionDocument;
-  const portable = (target: string, list: readonly DiscussionMessage[]): DiscussionMessage[] =>
-    list.map((m) => ({ ...m, content: portableLinks(m.content, target, tree, byId) }));
-  if (!path) {
-    path = newConversationPath(
-      workspace.config,
-      conversation.doc.fields.title,
-      discussionEntries(workspace),
-    );
-    doc = { ...conversation.doc, messages: [...conversation.doc.messages, ...messages] };
-    changes.push(...writeConversation(path, { ...doc, messages: portable(path, doc.messages) }));
-  } else if (!isConversationPath(path)) {
-    const converted = convertDiscussion(workspace.config, path, {
-      ...conversation.doc,
-      messages: [...conversation.doc.messages, ...portable(path, messages)],
-    });
-    path = converted.path;
-    doc = converted.doc;
-    changes.push(...converted.changes);
-  } else {
-    doc = { ...conversation.doc, messages: [...conversation.doc.messages, ...messages] };
-    changes.push(
-      ...writeMessages(path, portable(path, messages), messageNames(workspace.tree, path)),
-    );
-  }
+  const path = conversation.path ?? newDiscussionPath(workspace, conversation.doc.fields.title);
+  const doc = { ...conversation.doc, messages: [...conversation.doc.messages, ...messages] };
+  const written = doc.messages.map((m) => ({
+    ...m,
+    content: portableLinks(m.content, path, workspace.tree, byId),
+  }));
+  const changes = await saveDiscussion(workspace, path, { ...doc, messages: written });
   await stage(changes, `Discussion — ${doc.fields.title}`);
   return { path, doc };
 }
@@ -202,6 +173,12 @@ function unsavedDiscussions(): string[] {
   if (!workspace) return [];
   const folder = workspace.config.discussions;
   return uncommittedPaths(workspace.pending).filter((p) => isUnder(folder, p));
+}
+
+/** Saves one discussion to the repository: its messages, each in its file. */
+export async function commitDiscussion(path: string, message: string): Promise<void> {
+  const paths = unsavedDiscussions().filter((p) => isUnder(dirname(path), p));
+  if (paths.length > 0) await useWiki.getState().commit(message, paths);
 }
 
 /** Saves the discussions written and not saved yet (their messages, notes, quiz answers). */

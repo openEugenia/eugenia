@@ -18,7 +18,8 @@
   },
   "dependencies": {
     "@openeugenia/ai": "workspace:*",
-    "@openeugenia/core": "workspace:*"
+    "@openeugenia/core": "workspace:*",
+    "@openeugenia/mood": "workspace:*"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"

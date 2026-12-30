@@ -1,41 +1,14 @@
 /**
- * Builds the tree from the list of files (§5.1). The repository has three spaces: the wiki
+ * The pages of a wiki, as the app shows them. The repository has three spaces: the wiki
  * (categories, atomic knowledge and its flashcards), the library (sources, flat) and the
- * discussions (one file per discussion, question, quiz or quick note).
+ * discussions. This tree is computed from the MooD repository, each time it changes.
  */
+import { Reference, Section, type Node, type Repository } from "@openeugenia/mood";
 import type { WikiConfig } from "./config.ts";
-import { basename, dirname, isReservedName, isUnder, joinPath, segmentsUnder } from "./paths.ts";
-import { humanize } from "./slug.ts";
+import { Flashcard, Knowledge } from "./classes.ts";
+import { readFields, shortDescription, type PageFields } from "./pages.ts";
+import { basename, dirname, isReservedName, isUnder, joinPath } from "./text.ts";
 import type { PageType, Problem, RepoFile, SourceKind, Space, Visibility } from "./types.ts";
-
-/** Metadata of a page, read from its `index.md` or from `index.json`. */
-export interface PageMeta {
-  id?: string;
-  type?: string;
-  title?: string;
-  visibility?: Visibility;
-  order?: number;
-  tags?: string[];
-  created?: string;
-  updated?: string;
-  extracted_from?: string;
-  /** Short description (first paragraph, statement of a knowledge item, question of a flashcard). */
-  description?: string;
-  /** Source: kind, authors, URL, publication date, personal file. */
-  kind?: SourceKind;
-  authors?: string[];
-  url?: string;
-  published?: string;
-  file?: string;
-  /** Source: wiki category it is filed in. */
-  category?: string;
-  /** Knowledge: cited library sources. */
-  refs?: string[];
-  /** Knowledge: at least one source is given (library or free reference). */
-  sourced?: boolean;
-  /** Error while reading the frontmatter. */
-  error?: string;
-}
 
 export interface WikiNode {
   id: string;
@@ -49,7 +22,7 @@ export interface WikiNode {
   space: Space;
   type: PageType;
   title: string;
-  /** Visibility written in the frontmatter. */
+  /** Visibility written in the page itself. */
   declaredVisibility?: Visibility;
   /** Effective visibility (inherited from the parent if absent). */
   visibility: Visibility;
@@ -67,15 +40,12 @@ export interface WikiNode {
   depth: number;
   /** Blob SHA of `index.md`. */
   sha?: string;
-  /** Folder without `index.md`, ancestor of other pages. */
+  /** Root of a space that has no `index.md` yet. */
   virtual: boolean;
   summaries: { private?: RepoFile; public?: RepoFile };
   /** Embedding of the page for semantic search (`_embedding.json`), never published. */
   embedding?: RepoFile;
-  /**
-   * Source: its index, a knowledge tree describing its content, stored like the wiki in its
-   * `_index/` folder (one `index.md` per node), and the embeddings of its sections.
-   */
+  /** Source: files of its index, in its `_index/` folder. */
   sourceIndex?: SourceIndexFiles;
   /** Attached files (PDF, images…), including in subfolders that are not pages. */
   attachments: RepoFile[];
@@ -107,51 +77,32 @@ export interface WikiTree {
   nodes: Map<string, WikiNode>;
   /** Folder → page. */
   byPath: Map<string, WikiNode>;
-  /**
-   * Discussions, from newest to oldest (timestamped name): a file of the discussions folder (its
-   * messages in it), or the index of a conversation folder (its messages beside it).
-   */
+  /** The `index.md` of each discussion, from newest to oldest (its folder starts with a date). */
   discussions: RepoFile[];
-  /** The message files of each conversation, by the path of its index (§5.6). */
-  messages: Map<string, RepoFile[]>;
-  /** Embedding of each discussion (`<discussions>/_embeddings/<name>.json`), by discussion path. */
-  discussionEmbeddings: Map<string, RepoFile>;
+  /** Source of each section of an index, by identifier of the section, with its place in it. */
+  sections: Map<string, { sourceId: string; key: string }>;
   problems: Problem[];
 }
 
 export interface TreeInput {
   config: WikiConfig;
-  files: Iterable<RepoFile>;
-  /** Metadata indexed by `index.md` path. */
-  metas: ReadonlyMap<string, PageMeta>;
+  files: ReadonlyMap<string, RepoFile>;
+  repository: Repository;
 }
 
 export const SUMMARY_FILE = "_summary.md";
 export const PUBLIC_SUMMARY_FILE = "_summary.public.md";
 export const EMBEDDING_FILE = "_embedding.json";
-/** Folder of the index of a source: a knowledge tree describing its content (§8.6). */
+/** Folder of the index of a source: a tree of sections describing its content. */
 export const SOURCE_INDEX_DIR = "_index";
-/** Embeddings of the sections of the index of a source, in its index folder. */
-export const INDEX_EMBEDDINGS_FILE = "_embeddings.json";
 
 /** Files of the index of a source. */
 export interface SourceIndexFiles {
-  /** `_index/index.md`: the root, with the model and the fingerprint of the indexed text. */
+  /** `_index/index.md`: what the source says as a whole, the model and what it read. */
   root?: RepoFile;
-  /** Every page of the index (`index.md` files, root included). */
+  /** The root and its sections. */
   pages: RepoFile[];
-  /** `_index/_embeddings.json`, never published. */
-  embeddings?: RepoFile;
 }
-
-/** True if a path belongs to the index of a source (its pages or its embeddings). */
-export function isSourceIndexPath(path: string): boolean {
-  return path.split("/").includes(SOURCE_INDEX_DIR);
-}
-/** Folder of the discussion embeddings, inside the discussions folder. */
-export const DISCUSSION_EMBEDDINGS_DIR = "_embeddings";
-/** Per-page discussion folders of format v1, ignored (reported by `validate`). */
-export const LEGACY_DISCUSSION_DIRS: readonly string[] = ["_discussions", "_quizzes"];
 
 export const LIBRARY_TITLE = "Library";
 
@@ -162,10 +113,6 @@ export function compareNodes(a: WikiNode, b: WikiNode): number {
   const ob = b.order ?? Number.POSITIVE_INFINITY;
   if (oa !== ob) return oa < ob ? -1 : 1;
   return collator.compare(a.title, b.title) || collator.compare(a.name, b.name);
-}
-
-function depthOf(path: string): number {
-  return path === "" ? 0 : path.split("/").length;
 }
 
 /** Space of a repository path, or `null` if it belongs to neither the wiki nor the library. */
@@ -182,399 +129,226 @@ export function spaceRootPath(config: WikiConfig, space: Space): string {
 
 /** Paths whose Markdown content may contain links to pages. */
 export function isContentPath(config: WikiConfig, path: string): boolean {
-  // The pages of a source index are generated: they hold no link to rewrite.
-  if (isSourceIndexPath(path)) return false;
   return spaceOf(config, path) !== null || isUnder(config.discussions, path);
 }
 
-/**
- * True if `path` is a discussion: a file of the discussions folder (`<discussions>/<name>.md`, its
- * messages in it), or the index of a conversation (`<discussions>/<name>/index.md`, one file per
- * message beside it, §5.6).
- */
-export function isDiscussionPath(config: WikiConfig, path: string): boolean {
-  if (!path.endsWith(".md")) return false;
+/** True for the `index.md` of a discussion: `<discussions>/<name>/index.md`. */
+export function isDiscussionPath(config: Pick<WikiConfig, "discussions">, path: string): boolean {
   const dir = dirname(path);
-  if (dir === config.discussions) return !isReservedName(basename(path));
-  return (
-    basename(path) === "index.md" &&
-    dirname(dir) === config.discussions &&
-    !isReservedName(basename(dir))
-  );
+  return basename(path) === "index.md" && dirname(dir) === config.discussions;
 }
 
-/** True if `path` is a message of a conversation (`<discussions>/<name>/<message>.md`). */
-export function isMessagePath(config: WikiConfig, path: string): boolean {
-  const dir = dirname(path);
-  return (
-    path.endsWith(".md") &&
-    basename(path) !== "index.md" &&
-    dirname(dir) === config.discussions &&
-    !isReservedName(basename(dir)) &&
-    !isReservedName(basename(path))
-  );
+/** Fields of the pages: reading the Markdown of every page is only done when it changes. */
+const known = new WeakMap<Node, { read: string; fields: PageFields; description?: string }>();
+
+function readPage(node: Node, type: PageType): { fields: PageFields; description?: string } {
+  const read = node.toString();
+  const before = known.get(node);
+  if (before?.read === read) return before;
+  const description = shortDescription(type, node.content);
+  const page = {
+    read,
+    fields: readFields(node.frontmatter),
+    ...(description ? { description } : {}),
+  };
+  known.set(node, page);
+  return page;
 }
 
-/** The conversation of a message: the index of its folder. */
-export function conversationOf(path: string): string {
-  return joinPath(dirname(path), "index.md");
+function typeOf(node: Node, space: Space, isRoot: boolean): PageType {
+  if (isRoot) return "category";
+  if (space === "library") return "source";
+  if (node instanceof Flashcard) return "flashcard";
+  return node instanceof Knowledge ? "knowledge" : "category";
 }
 
-/** True if a discussion is a conversation (a folder, one file per message). */
-export function isConversationPath(path: string): boolean {
-  return basename(path) === "index.md";
+/** The page that stands for the root of a space without an `index.md`. */
+function virtualRoot(config: WikiConfig, space: Space): WikiNode {
+  const path = spaceRootPath(config, space);
+  return {
+    id: `virtual:${path}`,
+    path,
+    indexPath: joinPath(path, "index.md"),
+    name: basename(path),
+    space,
+    type: "category",
+    title: space === "wiki" ? config.title : LIBRARY_TITLE,
+    visibility: config.default_visibility,
+    isPublic: space === "library" || config.default_visibility === "public",
+    tags: [],
+    parentId: null,
+    childIds: [],
+    depth: 0,
+    virtual: true,
+    summaries: {},
+    attachments: [],
+    authors: [],
+    refs: [],
+    sourced: false,
+  };
 }
 
-/** Name of a discussion: its file without `.md`, or its folder (embeddings, new names). */
-export function discussionName(path: string): string {
-  return isConversationPath(path) ? basename(dirname(path)) : basename(path).replace(/\.md$/, "");
-}
-
-/** Effective type of a page given its space and frontmatter. */
-function resolveType(
-  space: Space,
-  declared: string | undefined,
-): { type: PageType; problem?: string } {
-  if (space === "library") {
-    if (declared === undefined || declared === "source" || declared === "note") {
-      return { type: "source" };
-    }
-    return {
-      type: "source",
-      problem: `Type "${declared}" in the library: the page is treated as a source.`,
-    };
-  }
-  switch (declared) {
-    case "knowledge":
-    case "flashcard":
-      return { type: declared };
-    case undefined:
-    case "category":
-    case "note":
-      return { type: "category" };
-    case "source":
-      return {
-        type: "category",
-        problem: "A source is stored in the wiki: move it to the library.",
-      };
-    default:
-      return {
-        type: "category",
-        problem: `Unknown page type "${declared}": treated as a category.`,
-      };
-  }
-}
-
-export function buildTree(input: TreeInput): WikiTree {
-  const { config } = input;
+export function buildTree({ config, files, repository }: TreeInput): WikiTree {
   const problems: Problem[] = [];
-  const all = [...input.files];
-  const spaceRoots: Record<Space, string> = { wiki: config.root, library: config.library };
-
-  // 1. Pages: folders (except reserved names) containing an index.md, in one of the two spaces.
-  const pageDirs = new Map<string, { file: RepoFile; space: Space }>();
-  for (const file of all) {
-    if (basename(file.path) !== "index.md") continue;
-    const dir = dirname(file.path);
-    const space = spaceOf(config, dir);
-    if (!space) continue;
-    const segments = segmentsUnder(spaceRoots[space], dir);
-    if (!segments || segments.some(isReservedName)) continue;
-    pageDirs.set(dir, { file, space });
-  }
-
-  // 2. Folders to represent: pages, their ancestors and the two roots.
-  const dirs = new Map<string, Space>([
-    [config.root, "wiki"],
-    [config.library, "library"],
-  ]);
-  for (const [dir, { space }] of pageDirs) {
-    let d = dir;
-    for (;;) {
-      dirs.set(d, space);
-      if (d === spaceRoots[space]) break;
-      d = dirname(d);
-    }
-  }
-
-  // 3. Nodes, from shallowest to deepest (parents first).
   const nodes = new Map<string, WikiNode>();
   const byPath = new Map<string, WikiNode>();
-  const sortedDirs = [...dirs.keys()].sort((a, b) => depthOf(a) - depthOf(b) || a.localeCompare(b));
-  for (const dir of sortedDirs) {
-    const space = dirs.get(dir)!;
-    const spaceRoot = spaceRoots[space];
-    const isSpaceRoot = dir === spaceRoot;
-    const page = pageDirs.get(dir);
-    const indexPath = joinPath(dir, "index.md");
-    const meta = page ? input.metas.get(indexPath) : undefined;
-    const name = basename(dir);
-    let id: string;
-    if (!page) {
-      id = `virtual:${dir}`;
-      if (!isSpaceRoot) {
-        problems.push({
-          level: "warning",
-          code: "missing-index",
-          message: `The folder "${dir}" contains pages but no index.md.`,
-          path: dir,
-        });
-      }
-    } else if (meta?.id && String(meta.id).trim() !== "") {
-      id = String(meta.id).trim();
-    } else {
-      id = `path:${dir}`;
-      problems.push({
-        level: "error",
-        code: "missing-id",
-        message: `The page "${indexPath}" has no identifier (id).`,
-        path: indexPath,
-      });
-    }
-    if (nodes.has(id)) {
-      problems.push({
-        level: "error",
-        code: "duplicate-id",
-        message: `The identifier ${id} is used by several pages (including "${indexPath}").`,
-        path: indexPath,
-        nodeId: id,
-      });
-      id = `dup:${dir}`;
-    }
-    if (meta?.error) {
-      problems.push({
-        level: "error",
-        code: "invalid-frontmatter",
-        message: meta.error,
-        path: indexPath,
-      });
-    }
-    // The library root is a plain container.
-    const resolved = isSpaceRoot ? { type: "category" as const } : resolveType(space, meta?.type);
-    if (resolved.problem) {
-      problems.push({
-        level: "warning",
-        code: "unknown-type",
-        message: `"${indexPath}": ${resolved.problem}`,
-        path: indexPath,
-      });
-    }
-    const rawTitle = meta?.title?.trim();
-    if (page && !rawTitle) {
-      problems.push({
-        level: "warning",
-        code: "missing-title",
-        message: `The page "${indexPath}" has no title.`,
-        path: indexPath,
-      });
-    }
-    const fallbackTitle =
-      dir === config.root ? config.title : isSpaceRoot ? LIBRARY_TITLE : humanize(name);
-    const node: WikiNode = {
+  const sections = new Map<string, { sourceId: string; key: string }>();
+  const add = (page: WikiNode): void => {
+    nodes.set(page.id, page);
+    byPath.set(page.path, page);
+  };
+  for (const space of ["wiki", "library"] as const)
+    if (!repository.at(spaceRootPath(config, space))) add(virtualRoot(config, space));
+
+  // The nodes come parents first.
+  for (const node of repository.tree()) {
+    const space = spaceOf(config, node.path);
+    if (!space || node instanceof Section) continue;
+    const rootPath = spaceRootPath(config, space);
+    const isRoot = node.path === rootPath;
+    const type = typeOf(node, space, isRoot);
+    const { fields, description } = readPage(node, type);
+    const indexPath = joinPath(node.path, "index.md");
+    const id =
+      fields.id === ""
+        ? `path:${node.path}`
+        : nodes.has(fields.id)
+          ? `duplicate:${node.path}`
+          : fields.id;
+    const parent = isRoot
+      ? undefined
+      : (byPath.get(node.parent?.path ?? rootPath) ?? byPath.get(rootPath));
+    const visibility = node.visibility;
+    const page: WikiNode = {
       id,
-      path: dir,
+      path: node.path,
       indexPath,
-      name,
+      name: basename(node.path),
       space,
-      type: resolved.type,
-      title: rawTitle || fallbackTitle,
-      visibility: "private",
-      isPublic: false,
-      tags: meta?.tags ?? [],
-      parentId: null,
+      type,
+      title: fields.title || (isRoot ? virtualRoot(config, space).title : node.title),
+      visibility,
+      // The root of the library is only a container: each source has its own visibility.
+      isPublic:
+        (isRoot && space === "library") || (visibility === "public" && (parent?.isPublic ?? true)),
+      tags: fields.tags ?? [],
+      parentId: parent?.id ?? null,
       childIds: [],
-      depth: 0,
-      virtual: !page,
+      depth: parent ? parent.depth + 1 : 0,
+      virtual: false,
       summaries: {},
       attachments: [],
-      authors: meta?.authors ?? [],
-      refs: meta?.refs ?? [],
-      sourced: meta?.sourced ?? false,
+      authors: fields.authors ?? [],
+      refs: [...new Set((fields.sources ?? []).flatMap((s) => s.ref ?? []))],
+      sourced: fields.sources !== undefined,
     };
-    if (meta?.visibility) node.declaredVisibility = meta.visibility;
-    if (meta?.order !== undefined) node.order = meta.order;
-    if (meta?.created) node.created = meta.created;
-    if (meta?.updated) node.updated = meta.updated;
-    if (meta?.extracted_from) node.extractedFrom = meta.extracted_from;
-    if (meta?.description) node.description = meta.description;
-    if (node.type === "source") {
-      if (meta?.category) node.category = meta.category;
-      if (meta?.kind) node.sourceKind = meta.kind;
-      if (meta?.url) node.url = meta.url;
-      if (meta?.published) node.published = meta.published;
-      if (meta?.file) node.file = meta.file;
+    const sha = files.get(indexPath)?.sha;
+    if (sha) page.sha = sha;
+    if (fields.visibility) page.declaredVisibility = fields.visibility;
+    if (fields.order !== undefined) page.order = fields.order;
+    if (fields.created) page.created = fields.created;
+    if (fields.updated) page.updated = fields.updated;
+    if (fields.extracted_from) page.extractedFrom = fields.extracted_from;
+    if (description) page.description = description;
+    if (type === "source") {
+      if (fields.category) page.category = fields.category;
+      if (fields.kind) page.sourceKind = fields.kind;
+      if (fields.url) page.url = fields.url;
+      if (fields.published) page.published = fields.published;
+      if (fields.file) page.file = fields.file;
     }
-    if (page) node.sha = page.file.sha;
-    nodes.set(id, node);
-    byPath.set(dir, node);
-    if (!isSpaceRoot) {
-      const parent = byPath.get(dirname(dir));
-      if (parent) {
-        node.parentId = parent.id;
-        parent.childIds.push(id);
-      }
-    }
-  }
-
-  // 4. Related files: descriptions, embeddings, indexes, attachments; discussions.
-  const discussions: RepoFile[] = [];
-  const messages = new Map<string, RepoFile[]>();
-  const embeddingsByName = new Map<string, RepoFile>();
-  const embeddingsDir = joinPath(config.discussions, DISCUSSION_EMBEDDINGS_DIR);
-  for (const file of all) {
-    if (isDiscussionPath(config, file.path)) {
-      discussions.push(file);
-      continue;
-    }
-    if (isMessagePath(config, file.path)) {
-      const conversation = conversationOf(file.path);
-      messages.set(conversation, [...(messages.get(conversation) ?? []), file]);
-      continue;
-    }
-    if (dirname(file.path) === embeddingsDir && file.path.endsWith(".json")) {
-      embeddingsByName.set(basename(file.path).slice(0, -".json".length), file);
-      continue;
-    }
-    const dir = dirname(file.path);
-    const base = basename(file.path);
-    if (base === "index.md" && pageDirs.has(dir)) continue;
-    const space = spaceOf(config, file.path);
-    if (!space) continue;
-    const spaceRoot = spaceRoots[space];
-    const segments = segmentsUnder(spaceRoot, file.path);
-    if (!segments) continue;
-    const reservedAt = segments.findIndex(isReservedName);
-    if (reservedAt >= 0) {
-      const owner = byPath.get(joinPath(spaceRoot, ...segments.slice(0, reservedAt)));
-      if (!owner) continue;
-      const reserved = segments[reservedAt]!;
-      const rest = segments.slice(reservedAt + 1);
-      if (rest.length === 0) {
-        if (reserved === SUMMARY_FILE) owner.summaries.private = file;
-        else if (reserved === PUBLIC_SUMMARY_FILE) owner.summaries.public = file;
-        else if (reserved === EMBEDDING_FILE) owner.embedding = file;
-      } else if (reserved === SOURCE_INDEX_DIR && owner.type === "source") {
-        const index = (owner.sourceIndex ??= { pages: [] });
-        if (rest.length === 1 && rest[0] === INDEX_EMBEDDINGS_FILE) index.embeddings = file;
-        else if (rest.at(-1) === "index.md" && !rest.slice(0, -1).some(isReservedName)) {
-          index.pages.push(file);
-          if (rest.length === 1) index.root = file;
-        }
-      } else if (LEGACY_DISCUSSION_DIRS.includes(reserved) && base.endsWith(".md")) {
-        problems.push({
-          level: "warning",
-          code: "legacy-discussion",
-          message: `"${file.path}" follows the old format: discussions and quizzes are now stored in "${config.discussions}/".`,
-          path: file.path,
-          nodeId: owner.id,
-        });
-      }
-      continue;
-    }
-    let d = dir;
-    while (!byPath.has(d) && d !== spaceRoot && d !== "") d = dirname(d);
-    byPath.get(d)?.attachments.push(file);
-  }
-  discussions.sort((a, b) => b.path.localeCompare(a.path));
-  const discussionEmbeddings = new Map<string, RepoFile>();
-  for (const file of discussions) {
-    const embedding = embeddingsByName.get(discussionName(file.path));
-    if (embedding) discussionEmbeddings.set(file.path, embedding);
-  }
-  for (const list of messages.values()) list.sort((a, b) => a.path.localeCompare(b.path));
-
-  // 5. Child order, depth, effective visibility (§6.2) and structure.
-  const visit = (node: WikiNode, parent: WikiNode | undefined, depth: number): void => {
-    node.depth = depth;
-    node.visibility = node.declaredVisibility ?? parent?.visibility ?? config.default_visibility;
-    // The library root is a container: each source has its own visibility.
-    node.isPublic =
-      node.space === "library" && !parent
-        ? true
-        : node.visibility === "public" && (parent ? parent.isPublic : true);
-    if (node.declaredVisibility === "public" && parent && !parent.isPublic) {
+    add(page);
+    parent?.childIds.push(id);
+    if (fields.visibility === "public" && !page.isPublic)
       problems.push({
         level: "error",
         code: "public-under-private",
-        message: `"${node.title}" is public but one of its ancestors is private.`,
-        path: node.indexPath,
-        nodeId: node.id,
+        message: `"${page.title}" is public but one of its ancestors is private.`,
+        path: indexPath,
+        nodeId: id,
       });
-    }
-    if (parent) structureProblems(node, parent, problems);
-    node.childIds.sort((a, b) => compareNodes(nodes.get(a)!, nodes.get(b)!));
-    node.attachments.sort((a, b) => a.path.localeCompare(b.path));
-    for (const childId of node.childIds) visit(nodes.get(childId)!, node, depth + 1);
-  };
-  const rootNode = byPath.get(config.root)!;
-  const libraryNode = byPath.get(config.library)!;
-  visit(rootNode, undefined, 0);
-  visit(libraryNode, undefined, 0);
+  }
+  for (const page of nodes.values())
+    page.childIds.sort((a, b) => compareNodes(nodes.get(a)!, nodes.get(b)!));
 
-  // 6. Common hierarchy: each source is filed in a category of the wiki (the root by default).
-  for (const node of nodes.values()) {
-    if (node.type !== "source" || node.virtual) continue;
-    const declared = node.category ? nodes.get(node.category) : undefined;
-    node.filedIn = declared && isCategory(declared) ? declared.id : rootNode.id;
-    if (node.category && !declared) {
-      problems.push({
-        level: "warning",
-        code: "unknown-category",
-        message: `The source "${node.title}" is filed in an unknown category (${node.category}): it is shown at the root of the wiki.`,
-        path: node.indexPath,
-        nodeId: node.id,
-      });
-    } else if (declared && !isCategory(declared)) {
-      problems.push({
-        level: "warning",
-        code: "not-a-category",
-        message: `The source "${node.title}" is filed in "${declared.title}", which is not a category of the wiki: it is shown at the root.`,
-        path: node.indexPath,
-        nodeId: node.id,
-      });
+  // Files that come with the pages: descriptions, embeddings, indexes, attachments.
+  for (const file of files.values()) {
+    if (!spaceOf(config, file.path)) continue;
+    const parts = file.path.split("/");
+    const reservedAt = parts.findIndex(isReservedName);
+    if (reservedAt < 0) {
+      const dir = dirname(file.path);
+      if (basename(file.path) === "index.md" && byPath.has(dir)) continue;
+      pageAbove(byPath, dir)?.attachments.push(file);
+      continue;
+    }
+    const page = byPath.get(parts.slice(0, reservedAt).join("/"));
+    if (!page) continue;
+    const name = parts.slice(reservedAt).join("/");
+    if (name === SUMMARY_FILE) page.summaries.private = file;
+    else if (name === PUBLIC_SUMMARY_FILE) page.summaries.public = file;
+    else if (name === EMBEDDING_FILE) page.embedding = file;
+    else if (name.startsWith(`${SOURCE_INDEX_DIR}/`) && name.endsWith("/index.md")) {
+      const index = (page.sourceIndex ??= { pages: [] });
+      index.pages.push(file);
+      if (name === `${SOURCE_INDEX_DIR}/index.md`) index.root = file;
     }
   }
+  for (const page of nodes.values()) page.attachments.sort((a, b) => a.path.localeCompare(b.path));
+
+  for (const node of repository.find(Section)) {
+    const reference = node.ancestors().find((a) => a instanceof Reference);
+    const source = reference && byPath.get(reference.path);
+    if (source && node.id) sections.set(node.id, { sourceId: source.id, key: sectionKey(node) });
+  }
+
+  // Common hierarchy: each source is filed in a category of the wiki (the root by default).
+  const root = byPath.get(config.root)!;
+  for (const page of nodes.values()) {
+    if (page.type !== "source") continue;
+    const declared = page.category ? nodes.get(page.category) : undefined;
+    page.filedIn = declared && isCategory(declared) ? declared.id : root.id;
+  }
+
+  const discussions = repository.discussions
+    .flatMap((node) => files.get(joinPath(node.path, "index.md")) ?? [])
+    .sort((a, b) => b.path.localeCompare(a.path));
 
   return {
     config,
-    rootId: rootNode.id,
-    libraryId: libraryNode.id,
+    rootId: root.id,
+    libraryId: byPath.get(config.library)!.id,
     nodes,
     byPath,
     discussions,
-    messages,
-    discussionEmbeddings,
+    sections,
     problems,
   };
 }
 
-/** Structure rules: flashcards under a knowledge item, flat sources. */
-function structureProblems(node: WikiNode, parent: WikiNode, problems: Problem[]): void {
-  const warn = (code: string, message: string): void => {
-    problems.push({ level: "warning", code, message, path: node.indexPath, nodeId: node.id });
-  };
-  if (node.space === "library") {
-    if (parent.parentId !== null) {
-      warn(
-        "nested-source",
-        `The source "${node.title}" is stored in "${parent.title}": the library is a flat list.`,
-      );
-    }
-    return;
+function pageAbove(byPath: ReadonlyMap<string, WikiNode>, dir: string): WikiNode | undefined {
+  for (let at = dir; at !== ""; at = dirname(at)) {
+    const page = byPath.get(at);
+    if (page) return page;
   }
-  if (node.type === "flashcard" && parent.type !== "knowledge") {
-    warn(
-      "flashcard-parent",
-      `The flashcard "${node.title}" should be stored under an atomic knowledge item.`,
-    );
-  } else if (parent.type === "knowledge" && node.type !== "flashcard") {
-    warn(
-      "knowledge-child",
-      `"${node.title}" is stored under the knowledge item "${parent.title}", which can only contain flashcards.`,
-    );
-  } else if (parent.type === "flashcard") {
-    warn("flashcard-child", `The flashcard "${parent.title}" cannot have a subpage.`);
-  }
+  return byPath.get("");
+}
+
+/** Place of a section in the index of its source: `origins/lilitu`. */
+export function sectionKey(section: Node): string {
+  const reference = section.ancestors().find((a) => a instanceof Reference);
+  const below = reference ? section.path.slice(reference.path.length + 1) : section.path;
+  return below.startsWith(`${SOURCE_INDEX_DIR}/`)
+    ? below.slice(SOURCE_INDEX_DIR.length + 1)
+    : below;
+}
+
+/** The node of a page, or of a file of the wiki. */
+export function moodNode(
+  view: { repository: Repository },
+  page: Pick<WikiNode, "path">,
+): Node | undefined {
+  return view.repository.at(page.path);
 }
 
 export function getNode(tree: WikiTree, id: string): WikiNode {
@@ -679,7 +453,7 @@ export function knowledgeOf(tree: WikiTree, node: WikiNode): WikiNode | undefine
   return node.type === "flashcard" && parent?.type === "knowledge" ? parent : undefined;
 }
 
-/** Why a node cannot be placed under a parent, or `null` if the placement is allowed (§5.1). */
+/** Why a node cannot be placed under a parent, or `null` if the placement is allowed. */
 export function placementProblem(
   tree: WikiTree,
   node: Pick<WikiNode, "type" | "space">,
@@ -722,9 +496,4 @@ export function directoryEntries(paths: Iterable<string>, dir: string): Set<stri
     if (name) names.add(name);
   }
   return names;
-}
-
-/** Files of the branch (page folder, subpages included). */
-export function filesUnder(paths: Iterable<string>, dir: string): string[] {
-  return [...paths].filter((p) => isUnder(dir, p));
 }

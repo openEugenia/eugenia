@@ -1,14 +1,16 @@
-/** Wiki configuration: `.notes/config.yml` (§5.9). */
+/** Configuration of a wiki: `.notes/config.yml`. */
 import { parse as parseYaml } from "yaml";
 import { asNumber, asString, stringifyYaml } from "./frontmatter.ts";
-import { isReservedName, isUnder, normalizePath } from "./paths.ts";
+import { isReservedName, isUnder, normalizePath } from "./text.ts";
 import type { Visibility } from "./types.ts";
 
 export const CONFIG_PATH = ".notes/config.yml";
 export const INDEX_JSON_PATH = ".notes/index.json";
 export const PROMPTS_DIR = ".notes/prompts";
+/** Format of the files of a wiki: 3 since they are those of a MooD repository. */
+export const FORMAT = 3;
 
-/** Parameters of the mastery algorithm (§8.3). */
+/** Parameters of the mastery algorithm. */
 export interface MasteryParams {
   /** Initial mastery of a flashcard. */
   initial: number;
@@ -31,41 +33,42 @@ export const DEFAULT_MASTERY: Readonly<MasteryParams> = Object.freeze({
 });
 
 export interface WikiConfig {
+  /** Format of the files: a wiki in an earlier one is converted before it is read. */
+  format: number;
   title: string;
-  /** Root folder of the wiki, normalized without a trailing `/` (`""` = repository root). */
+  /** Root folder of the wiki, normalized without a trailing `/`. */
   root: string;
-  /** Folder of the source library. */
+  /** Folder of the library. */
   library: string;
   /** Folder of the discussions (discussions, questions, quizzes, quick notes). */
   discussions: string;
   /** Private repository declared in the public repository (`owner/name`), optional. */
   private_repo?: string;
   default_visibility: Visibility;
-  folder_name_max_length: number;
   mastery: MasteryParams;
   /** Unrecognized keys, kept when writing. */
   extra: Record<string, unknown>;
 }
 
 export const DEFAULT_CONFIG: Readonly<WikiConfig> = Object.freeze({
+  format: FORMAT,
   title: "My wiki",
   root: "wiki",
   library: "library",
   discussions: "discussions",
   default_visibility: "private",
-  folder_name_max_length: 32,
   mastery: { ...DEFAULT_MASTERY },
   extra: {},
 });
 
 const KNOWN_KEYS = new Set([
+  "format",
   "title",
   "root",
   "library",
   "discussions",
   "private_repo",
   "default_visibility",
-  "folder_name_max_length",
   "mastery",
 ]);
 
@@ -95,9 +98,10 @@ export function parseConfig(text: string | null | undefined): ConfigResult {
     }
   }
 
+  // (It was not written before format 3.)
+  const format = asNumber(raw.format) ?? 2;
   const rootValue = asString(raw.root);
   const root = rootValue === undefined ? DEFAULT_CONFIG.root : normalizePath(rootValue);
-  if (root.startsWith("..")) problems.push("`root` cannot point outside the repository.");
   const space = (key: "library" | "discussions"): string => {
     const value = asString(raw[key]);
     const dir = value === undefined ? DEFAULT_CONFIG[key] : normalizePath(value);
@@ -109,7 +113,10 @@ export function parseConfig(text: string | null | undefined): ConfigResult {
   };
   const library = space("library");
   const discussions = space("discussions");
-  const safeRoot = root.startsWith("..") ? DEFAULT_CONFIG.root : root;
+  // (The pages could be at the root of the repository before format 3.)
+  const isRootValid = !root.startsWith("..") && (root !== "" || format < FORMAT);
+  if (!isRootValid) problems.push("`root` must name a folder of the repository.");
+  const safeRoot = isRootValid ? root : DEFAULT_CONFIG.root;
   for (const [a, b] of [
     [library, discussions],
     [safeRoot, library],
@@ -123,11 +130,6 @@ export function parseConfig(text: string | null | undefined): ConfigResult {
   const visibility = asString(raw.default_visibility);
   if (visibility !== undefined && visibility !== "public" && visibility !== "private") {
     problems.push("`default_visibility` must be `public` or `private`.");
-  }
-
-  const maxLength = asNumber(raw.folder_name_max_length);
-  if (maxLength !== undefined && (maxLength < 8 || maxLength > 128)) {
-    problems.push("`folder_name_max_length` must be between 8 and 128.");
   }
 
   const m = (raw.mastery && typeof raw.mastery === "object" ? raw.mastery : {}) as Record<
@@ -147,15 +149,12 @@ export function parseConfig(text: string | null | undefined): ConfigResult {
 
   const privateRepo = asString(raw.private_repo);
   const config: WikiConfig = {
+    format,
     title: asString(raw.title) ?? DEFAULT_CONFIG.title,
     root: safeRoot,
     library,
     discussions,
     default_visibility: visibility === "public" ? "public" : "private",
-    folder_name_max_length:
-      maxLength !== undefined && maxLength >= 8 && maxLength <= 128
-        ? Math.round(maxLength)
-        : DEFAULT_CONFIG.folder_name_max_length,
     mastery,
     extra,
   };
@@ -170,6 +169,7 @@ function rootForYaml(root: string): string {
 
 export function serializeConfig(config: WikiConfig): string {
   const data: Record<string, unknown> = {
+    format: FORMAT,
     title: config.title,
     root: rootForYaml(config.root),
     library: rootForYaml(config.library),
@@ -177,18 +177,18 @@ export function serializeConfig(config: WikiConfig): string {
   };
   if (config.private_repo) data.private_repo = config.private_repo;
   data.default_visibility = config.default_visibility;
-  data.folder_name_max_length = config.folder_name_max_length;
   data.mastery = { ...config.mastery };
   Object.assign(data, config.extra);
   return stringifyYaml(data);
 }
 
 /**
- * Configuration copied to the public repository (§6.4): an allow-list of keys, without
+ * Configuration copied to the public repository: an allow-list of keys, without
  * personal settings (mastery, unknown keys).
  */
 export function serializePublicConfig(config: WikiConfig, privateRepo?: string): string {
   const data: Record<string, unknown> = {
+    format: FORMAT,
     title: config.title,
     root: rootForYaml(config.root),
     library: rootForYaml(config.library),
@@ -197,6 +197,5 @@ export function serializePublicConfig(config: WikiConfig, privateRepo?: string):
   const repo = privateRepo ?? config.private_repo;
   if (repo) data.private_repo = repo;
   data.default_visibility = config.default_visibility;
-  data.folder_name_max_length = config.folder_name_max_length;
   return stringifyYaml(data);
 }

@@ -9,30 +9,44 @@ import {
   librarySources,
   nodeForPath,
   placementProblem,
+  validateWiki,
 } from "../src/index.ts";
-import { CONFIG, memoryWiki, page } from "./helpers.ts";
+import { CONFIG, discussion, memoryWiki, page } from "./helpers.ts";
 
 const FILES = {
   ".notes/config.yml": CONFIG,
-  "wiki/index.md": page(
-    { id: "R", type: "category", title: "Root", visibility: "public" },
-    "Welcome.",
-  ),
-  "wiki/_summary.md": page({ id: "S1", type: "summary", scope: "private" }, "Summary."),
+  "wiki/index.md": page({ id: "R", title: "Root", visibility: "public" }, "Welcome."),
+  "wiki/_summary.md": page({ model: "m" }, "Summary."),
   "wiki/zeta/index.md": page({ id: "Z", title: "Zêta" }),
-  "wiki/alpha/index.md": page({ id: "A", title: "Alpha", visibility: "public", order: 5 }),
-  "wiki/beta/index.md": page({ id: "B", title: "Beta", order: 1, visibility: "private" }),
+  "wiki/alpha/index.md": page({
+    id: "A",
+    type: "category",
+    title: "Alpha",
+    visibility: "public",
+    order: 5,
+  }),
+  "wiki/beta/index.md": page({
+    id: "B",
+    type: "category",
+    title: "Beta",
+    order: 1,
+    visibility: "private",
+  }),
   "wiki/alpha/fact/index.md": page({ id: "K", type: "knowledge", title: "Fact" }, "A **fact**."),
   "wiki/alpha/fact/card/index.md": page({ id: "C", type: "flashcard", title: "Card" }),
   "wiki/alpha/photo.png": "png",
   "wiki/alpha/images/diagram.svg": "<svg/>",
-  "wiki/empty/sub/index.md": page({ id: "V", title: "Sub" }),
   "wiki/_drafts/x/index.md": page({ id: "X", title: "Hidden" }),
-  "library/book/index.md": page({ id: "L", type: "source", kind: "book", title: "Book" }),
+  "library/book/index.md": page({ id: "L", type: "reference", kind: "book", title: "Book" }),
   "library/book/book.pdf": "pdf",
-  "library/site/index.md": page({ id: "W", title: "Website", visibility: "public" }),
-  "discussions/2026-01-01-1000-quiz.md": "---\nid: Q\ntype: discussion\nkind: quiz\n---\n",
-  "discussions/2026-01-02-0900-x.md": "---\nid: D\ntype: discussion\n---\n",
+  "library/site/index.md": page({
+    id: "W",
+    type: "reference",
+    title: "Website",
+    visibility: "public",
+  }),
+  ...discussion("2026-01-01-1000-quiz", { id: "Q", type: "quiz", title: "Quiz", about: "R" }),
+  ...discussion("2026-01-02-0900-x", { id: "D", title: "X", about: "R" }),
   "README.md": "# outside the root",
 };
 
@@ -42,19 +56,20 @@ describe("tree", async () => {
   it("builds the hierarchy and ignores reserved folders", () => {
     expect(tree.rootId).toBe("R");
     expect(tree.nodes.has("X")).toBe(false);
-    expect(children(tree, "R").map((n) => n.id)).toEqual(["B", "A", "virtual:wiki/empty", "Z"]);
+    expect(children(tree, "R").map((n) => n.id)).toEqual(["B", "A", "Z"]);
   });
 
   it("sorts by order, then by title", () => {
     const titles = children(tree, "R").map((n) => n.title);
-    expect(titles).toEqual(["Beta", "Alpha", "Empty", "Zêta"]);
+    expect(titles).toEqual(["Beta", "Alpha", "Zêta"]);
   });
 
-  it("creates virtual nodes for folders without index.md", () => {
-    const empty = tree.nodes.get("virtual:wiki/empty")!;
-    expect(empty.virtual).toBe(true);
-    expect(empty.childIds).toEqual(["V"]);
-    expect(tree.problems.some((p) => p.code === "missing-index")).toBe(true);
+  it("places the pages of a folder without index.md under the page above it", async () => {
+    const { tree: t } = await memoryWiki({
+      ...FILES,
+      "wiki/empty/sub/index.md": page({ id: "V", title: "Sub" }),
+    });
+    expect(t.nodes.get("V")).toMatchObject({ parentId: "R", depth: 1 });
   });
 
   it("types pages according to their space", () => {
@@ -81,8 +96,8 @@ describe("tree", async () => {
 
   it("lists discussions from newest to oldest", () => {
     expect(tree.discussions.map((f) => f.path)).toEqual([
-      "discussions/2026-01-02-0900-x.md",
-      "discussions/2026-01-01-1000-quiz.md",
+      "discussions/2026-01-02-0900-x/index.md",
+      "discussions/2026-01-01-1000-quiz/index.md",
     ]);
   });
 
@@ -129,46 +144,51 @@ describe("tree", async () => {
     expect(placementProblem(tree, source, "A")).toMatch(/library/);
   });
 
-  it("reports misplaced pages", async () => {
-    const { tree: t } = await memoryWiki({
+  it("shows misplaced pages, that validation reports", async () => {
+    const view = await memoryWiki({
       ...FILES,
       "wiki/alpha/orphan/index.md": page({ id: "O", type: "flashcard", title: "Orphan" }),
-      "wiki/alpha/fact/sub/index.md": page({ id: "S", title: "Subcategory" }),
-      "library/book/chapter/index.md": page({ id: "CH", title: "Chapter" }),
-      "wiki/source/index.md": page({ id: "SW", type: "source", title: "Stray source" }),
-      "wiki/alpha/_discussions/2026-01-01-x.md": "---\nid: OLD\n---\n",
+      "wiki/source/index.md": page({ id: "SW", type: "reference", title: "Stray source" }),
     });
-    const codes = (id: string): string[] =>
-      t.problems.filter((p) => p.nodeId === id).map((p) => p.code);
-    expect(codes("O")).toEqual(["flashcard-parent"]);
-    expect(codes("S")).toEqual(["knowledge-child"]);
-    expect(codes("CH")).toEqual(["nested-source"]);
-    expect(
-      t.problems.some((p) => p.code === "unknown-type" && p.path === "wiki/source/index.md"),
-    ).toBe(true);
-    expect(t.problems.some((p) => p.code === "legacy-discussion")).toBe(true);
+    expect(view.tree.nodes.get("O")!.type).toBe("flashcard");
+    expect(view.tree.nodes.get("SW")!.type).toBe("category");
+    const misplaced = validateWiki(view).filter((p) => p.code === "misplaced");
+    expect(misplaced.map((p) => p.nodeId).sort()).toEqual(["O", "SW"]);
   });
 
   it("reports a public node under a private ancestor", async () => {
     const { tree: t } = await memoryWiki({
       ...FILES,
-      "wiki/beta/pub/index.md": page({ id: "P", title: "Pub", visibility: "public" }),
+      "wiki/beta/pub/index.md": page({
+        id: "P",
+        type: "category",
+        title: "Pub",
+        visibility: "public",
+      }),
     });
     const problem = t.problems.find((p) => p.code === "public-under-private");
     expect(problem?.nodeId).toBe("P");
     expect(t.nodes.get("P")!.isPublic).toBe(false);
   });
 
-  it("reports missing or duplicate identifiers", async () => {
-    const { tree: t } = await memoryWiki({
+  it("keeps pages with a missing or duplicate identifier", async () => {
+    const view = await memoryWiki({
       ".notes/config.yml": CONFIG,
       "wiki/index.md": page({ id: "R", title: "R" }),
       "wiki/a/index.md": page({ id: "A", title: "A" }),
       "wiki/b/index.md": page({ id: "A", title: "B" }),
       "wiki/c/index.md": page({ title: "C" }),
     });
-    expect(t.problems.map((p) => p.code).sort()).toEqual(["duplicate-id", "missing-id"]);
     // Four wiki pages and the (virtual) library root.
-    expect(t.nodes.size).toBe(5);
+    expect([...view.tree.nodes.keys()].sort()).toEqual([
+      "A",
+      "R",
+      "duplicate:wiki/b",
+      "path:wiki/c",
+      "virtual:library",
+    ]);
+    const codes = validateWiki(view).map((p) => `${p.code} ${p.path}`);
+    expect(codes).toContain("duplicate-id wiki/b/index.md");
+    expect(codes.some((c) => c.endsWith("wiki/c/index.md"))).toBe(true);
   });
 });

@@ -3,7 +3,7 @@
  * and synchronization (§10).
  */
 import { create } from "zustand";
-import { gitBlobSha, isUnder, type FileChange } from "@openeugenia/core";
+import { FORMAT, gitBlobSha, isUnder, type FileChange, type Migration } from "@openeugenia/core";
 import {
   AnonymousBackend,
   OwnerBackend,
@@ -36,7 +36,8 @@ import { Workspace, type Derived } from "../lib/workspace.ts";
 import { useSettings } from "./settings.ts";
 import { errorMessage, toast } from "./ui.ts";
 
-export type Status = "idle" | "loading" | "ready" | "error";
+/** `outdated`: the wiki is in the format of an earlier version, its owner can convert it. */
+export type Status = "idle" | "loading" | "ready" | "outdated" | "error";
 
 export type ConflictResolution =
   { kind: "local" } | { kind: "remote" } | { kind: "merged"; content: string };
@@ -46,6 +47,8 @@ interface WikiState {
   resolved: ResolvedSource | null;
   workspace: Workspace | null;
   derived: Derived | null;
+  /** What the conversion of an outdated wiki would change. */
+  conversion: Migration | null;
   pending: PendingState;
   version: number;
   status: Status;
@@ -59,6 +62,8 @@ interface WikiState {
   open(ref: RepoRef): Promise<void>;
   close(): void;
   refresh(): Promise<void>;
+  /** Converts an outdated wiki, in one commit. */
+  convert(): Promise<void>;
   stage(changes: readonly FileChange[], description: string): Promise<void>;
   commit(message?: string, paths?: readonly string[]): Promise<void>;
   flush(): Promise<void>;
@@ -75,11 +80,23 @@ export function canEdit(state: Pick<WikiState, "resolved" | "workspace">): boole
 export const useWiki = create<WikiState>((set, get) => {
   let openToken = 0;
 
+  /** What there is to show of a wiki: its pages, or its conversion. */
+  async function read(
+    ws: Workspace,
+    canWrite: boolean,
+  ): Promise<Pick<WikiState, "derived" | "conversion"> & { status: Status }> {
+    const conversion = await ws.conversion();
+    if (!conversion) return { derived: await ws.derive(), conversion, status: "ready" };
+    // (Those who can only read it get it converted from the network.)
+    if (!canWrite) throw new Error("The local copy is in an earlier format.");
+    return { derived: null, conversion, status: "outdated" };
+  }
+
   async function rederive(): Promise<void> {
     const ws = get().workspace;
     if (!ws) return;
-    const derived = await ws.derive();
-    set((s) => ({ derived, pending: ws.pending, version: s.version + 1 }));
+    const shown = await read(ws, canEdit(get()));
+    set((s) => ({ ...shown, pending: ws.pending, version: s.version + 1 }));
   }
 
   async function savePending(ws: Workspace, pending: PendingState): Promise<void> {
@@ -92,6 +109,7 @@ export const useWiki = create<WikiState>((set, get) => {
     resolved: null,
     workspace: null,
     derived: null,
+    conversion: null,
     pending: emptyPending(),
     version: 0,
     status: "idle",
@@ -111,6 +129,7 @@ export const useWiki = create<WikiState>((set, get) => {
         error: null,
         workspace: null,
         derived: null,
+        conversion: null,
         resolved: null,
         offline: false,
       });
@@ -160,14 +179,13 @@ export const useWiki = create<WikiState>((set, get) => {
       if (cached && cached.mode === resolved.mode) {
         const ws = new Workspace(key, cached, pending, backend);
         try {
-          const derived = await ws.derive();
+          const shown = await read(ws, resolved.canWrite);
           if (stale()) return;
           set((s) => ({
+            ...shown,
             resolved,
             workspace: ws,
-            derived,
             pending,
-            status: "ready",
             message: null,
             offline: networkError !== null,
             version: s.version + 1,
@@ -177,7 +195,7 @@ export const useWiki = create<WikiState>((set, get) => {
         }
       }
       if (networkError !== null) {
-        if (get().status !== "ready") set({ status: "error", error: errorMessage(networkError) });
+        if (get().status === "loading") set({ status: "error", error: errorMessage(networkError) });
         return;
       }
 
@@ -194,25 +212,26 @@ export const useWiki = create<WikiState>((set, get) => {
             : new Workspace(key, snapshot, pending, backend);
         ws.update(snapshot, ws.pending);
         set({ message: "Loading the pages…" });
-        const derived = await ws.derive();
+        const shown = await read(ws, resolved.canWrite);
         if (stale()) return;
         set((s) => ({
+          ...shown,
           resolved,
           workspace: ws,
-          derived,
           pending: ws.pending,
-          status: "ready",
           message: null,
           offline: false,
           version: s.version + 1,
         }));
+        const { derived } = shown;
         await putRecent({
           key,
           repo: repoLabel(ref),
-          title: derived.config.title,
+          title: derived?.config.title ?? repoLabel(ref),
           mode: resolved.mode,
           openedAt: new Date().toISOString(),
         }).catch(() => undefined);
+        if (!derived) return;
         // Discussions left unsaved (the page closed before their minute): saved now — their
         // messages, notes and quiz answers.
         const unsaved = uncommittedPaths(ws.pending).filter((p) =>
@@ -222,7 +241,7 @@ export const useWiki = create<WikiState>((set, get) => {
         else if (ws.pending.queue.length > 0) await get().flush();
       } catch (error) {
         if (stale()) return;
-        if (get().status === "ready") {
+        if (get().status !== "loading") {
           set({ offline: true });
           toast(`Showing the local copy: ${errorMessage(error)}`, "error");
         } else {
@@ -238,6 +257,7 @@ export const useWiki = create<WikiState>((set, get) => {
         resolved: null,
         workspace: null,
         derived: null,
+        conversion: null,
         status: "idle",
         error: null,
         message: null,
@@ -256,6 +276,18 @@ export const useWiki = create<WikiState>((set, get) => {
       } catch (error) {
         toast(`Cannot refresh: ${errorMessage(error)}`, "error");
       }
+    },
+
+    async convert() {
+      const { workspace: ws, conversion } = get();
+      if (!ws || !conversion || !canEdit(get())) return;
+      const remote = new Map(ws.snapshot.files.map((f) => [f.path, f]));
+      const title = `Eugenia: conversion to format ${FORMAT}`;
+      // What was waiting to be saved is converted too, and saved with the rest.
+      const waiting = { ...ws.pending, queue: [] };
+      await savePending(ws, await stageChanges(waiting, conversion.changes, remote, title));
+      await rederive();
+      await get().commit(title);
     },
 
     async stage(changes, description) {

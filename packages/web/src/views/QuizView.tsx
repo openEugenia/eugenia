@@ -19,15 +19,13 @@ import {
   applyEvaluation,
   currentMastery,
   dayNumber,
-  discussionEntries,
   newDiscussionDocument,
   newDiscussionPath,
   findIndexNode,
   sortForQuiz,
-  writeDiscussion,
+  saveDiscussion,
   type CardState,
   type DiscussionDocument,
-  type DiscussionMessage,
   type WikiNode,
 } from "@openeugenia/core";
 import { evaluateAnswer, type Evaluation } from "@openeugenia/ai";
@@ -35,12 +33,13 @@ import { MasteryMeter } from "../components/charts.tsx";
 import { Breadcrumb, EmptyState, ErrorBox, InfoBox, Spinner } from "../components/common.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { taskContext } from "../lib/ai.ts";
+import { commitDiscussion } from "../lib/conversation.ts";
 import { formatPercent, plural } from "../lib/format.ts";
 import { peekHandoff, takeHandoff } from "../lib/handoff.ts";
 import { useCanEdit, useDerived, useReveal } from "../lib/hooks.ts";
 import { useSourceIndex } from "../lib/indexing.ts";
 import { quizCards } from "../lib/graph.ts";
-import { loadCard, type CardContent } from "../lib/quiz.ts";
+import { loadCard, quizQuestion, quizReply, type CardContent } from "../lib/quiz.ts";
 import { href } from "../lib/router.ts";
 import { hasAI } from "../lib/settings.ts";
 import { useSettings } from "../store/settings.ts";
@@ -53,8 +52,6 @@ interface Result {
   before: number;
   after: number;
 }
-
-const now = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 
 /**
  * Below Eugenia's feedback: the card's official answer and the full knowledge item, to see what
@@ -112,10 +109,10 @@ export function QuizView({ id, section }: { id: string; section?: string }) {
   const online = useWiki((s) => s.online);
   const node = derived.tree.nodes.get(id);
   // From a part of the index of a source: the index, to know what it proposed.
-  const sourceIndex = useSourceIndex(section && node?.type === "source" ? node : undefined);
-  const part =
-    section && sourceIndex.index ? findIndexNode(sourceIndex.index.root, section) : undefined;
-  const ready = !section || !sourceIndex.loading;
+  const { index: sourceIndex } = useSourceIndex(
+    section && node?.type === "source" ? node : undefined,
+  );
+  const part = section && sourceIndex ? findIndexNode(sourceIndex.root, section) : undefined;
   const name = node ? (part && part.key ? `${node.title} › ${part.name}` : node.title) : "";
   const [phase, setPhase] = useState<"intro" | "running" | "finished">("intro");
   const [mode, setMode] = useState<"ai" | "self">(hasAI(settings) ? "ai" : "self");
@@ -143,19 +140,19 @@ export function QuizView({ id, section }: { id: string; section?: string }) {
   );
   const begin = useRef<(() => void) | null>(null);
   useEffect(() => {
-    if (!handoff?.start || !ready) return;
+    if (!handoff?.start) return;
     const timer = setTimeout(() => {
       if (takeHandoff(handoff)) begin.current?.();
     }, 0);
     return () => clearTimeout(timer);
-  }, [handoff, ready]);
+  }, [handoff]);
 
   // Leaving the page during a quiz: the answers already given are committed.
   useEffect(
     () => () => {
       const { path: p, answered, phase: ph, title } = live.current;
       if (p && answered > 0 && ph === "running")
-        void useWiki.getState().commit(`Quiz — ${title} (${answered} answer(s), interrupted)`, [p]);
+        void commitDiscussion(p, `Quiz — ${title} (${answered} answer(s), interrupted)`);
     },
     [],
   );
@@ -180,7 +177,9 @@ export function QuizView({ id, section }: { id: string; section?: string }) {
   const cards = sortForQuiz(quizCards(derived, node, part), derived.mastery, today);
 
   const save = async (next: DiscussionDocument, quizPath: string): Promise<void> => {
-    await useWiki.getState().stage([writeDiscussion(quizPath, next)], `Quiz — ${name}`);
+    const { workspace, stage } = useWiki.getState();
+    if (!workspace) return;
+    await stage(await saveDiscussion(workspace, quizPath, next), `Quiz — ${name}`);
   };
 
   const ask = async (i: number, list: WikiNode[], current: DiscussionDocument): Promise<void> => {
@@ -197,15 +196,7 @@ export function QuizView({ id, section }: { id: string; section?: string }) {
       setIndex(i);
       setDoc({
         ...current,
-        messages: [
-          ...current.messages,
-          {
-            role: "eugenia",
-            timestamp: now(),
-            content: c.question,
-            meta: { card: card.id, role: "question" },
-          },
-        ],
+        messages: [...current.messages, quizQuestion(card.id, c.question)],
       });
       latest.reveal();
     } catch (error) {
@@ -219,12 +210,8 @@ export function QuizView({ id, section }: { id: string; section?: string }) {
     const workspace = useWiki.getState().workspace;
     if (!workspace || cards.length === 0) return;
     const title = `Quiz — ${name}`;
-    const quizPath = newDiscussionPath(workspace.config, title, discussionEntries(workspace));
-    const fresh = newDiscussionDocument({
-      title,
-      kind: "quiz",
-      scopeNode: node.id,
-    });
+    const quizPath = newDiscussionPath(workspace, title);
+    const fresh = newDiscussionDocument({ title, kind: "quiz", about: node.id });
     setOrder(cards);
     setPath(quizPath);
     setResults([]);
@@ -244,20 +231,10 @@ export function QuizView({ id, section }: { id: string; section?: string }) {
       : undefined;
     const after = nextState ? currentMastery(nextState, today) : before;
     if (nextState) setStates((m) => new Map(m).set(card.id, nextState));
-    const userText = answer.trim();
-    const messages: DiscussionMessage[] = [
-      ...doc.messages,
-      ...(!self || userText
-        ? [{ role: "user" as const, timestamp: now(), content: userText || "(no answer)" }]
-        : []),
-      {
-        role: "eugenia",
-        timestamp: now(),
-        content: feedback,
-        meta: { card: card.id, role: "feedback", score, ...(self ? { self: true } : {}) },
-      },
-    ];
-    const next = { ...doc, fields: { ...doc.fields, updated: now() }, messages };
+    const question = doc.messages.findLast((m) => m.meta?.role === "question");
+    if (!question) return;
+    const reply = quizReply(question, { answer: answer.trim(), score, feedback, self });
+    const next = { ...doc, messages: [...doc.messages, ...reply] };
     setDoc(next);
     latest.reveal();
     setResults((r) => [...r, { card, score, before, after }]);
@@ -307,9 +284,7 @@ export function QuizView({ id, section }: { id: string; section?: string }) {
 
   const finish = async (): Promise<void> => {
     if (path && results.length > 0) {
-      await useWiki
-        .getState()
-        .commit(`Quiz — ${name} (${plural(results.length, "answer")})`, [path]);
+      await commitDiscussion(path, `Quiz — ${name} (${plural(results.length, "answer")})`);
     }
     setPhase("finished");
   };
@@ -326,8 +301,7 @@ export function QuizView({ id, section }: { id: string; section?: string }) {
       <Breadcrumb tree={derived.tree} node={node} />
       <h1>Quiz — {name}</h1>
 
-      {phase === "intro" && !ready && <Spinner label="Loading the index" />}
-      {phase === "intro" && ready && (
+      {phase === "intro" && (
         <section className="oe-card">
           {cards.length === 0 ? (
             <EmptyState title="No flashcard to review">

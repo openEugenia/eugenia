@@ -3,13 +3,7 @@
  * sources (and the sections of their index) and its discussions, and the elements closest in
  * meaning to a question (exhaustive search, for the owner with search by meaning set up).
  */
-import {
-  descendants,
-  discussionInBranch,
-  isInBranch,
-  parseSectionId,
-  sourcesInBranch,
-} from "@openeugenia/core";
+import { descendants, discussionInBranch, isInBranch, sourcesInBranch } from "@openeugenia/core";
 import { treeNavigator, type Candidate, type TreeNavigator } from "@openeugenia/ai";
 import { useSettings } from "../store/settings.ts";
 import { useWiki } from "../store/wiki.ts";
@@ -33,8 +27,7 @@ export function inBranch(derived: Derived, scopeId: string, id: string): boolean
   if (scopeId === tree.rootId) return true;
   const node = tree.nodes.get(id);
   if (node) return isInBranch(tree, scopeId, node);
-  const section = parseSectionId(id);
-  const source = section ? tree.nodes.get(section.sourceId) : undefined;
+  const source = tree.nodes.get(tree.sections.get(id)?.sourceId ?? "");
   if (source) return isInBranch(tree, scopeId, source);
   const discussion = hierarchy.discussionById.get(id);
   return discussion ? discussionInBranch(tree, hierarchy, scopeId, discussion.path) : false;

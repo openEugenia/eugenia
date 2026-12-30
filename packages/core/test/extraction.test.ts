@@ -6,10 +6,10 @@ import {
   parseFlashcardBody,
   parsePage,
 } from "../src/index.ts";
-import { applyChanges, memoryWiki, page, type Files } from "./helpers.ts";
+import { applyChanges, CONFIG, memoryWiki, page, type Files } from "./helpers.ts";
 
 const BASE: Files = {
-  ".notes/config.yml": "title: Test\nroot: wiki/\n",
+  ".notes/config.yml": CONFIG,
   "wiki/index.md": page({ id: "R", title: "Root", visibility: "public" }),
   "wiki/science/index.md": page({ id: "SCI", title: "Science", visibility: "public" }),
   "wiki/science/astronomy/index.md": page({ id: "AST", title: "Astronomy" }),
@@ -17,7 +17,7 @@ const BASE: Files = {
     { id: "K1", type: "knowledge", title: "Apogee of the Moon", extracted_from: "SRC" },
     "The **apogee** is the farthest point.",
   ),
-  "library/moon/index.md": page({ id: "SRC", type: "source", title: "The Moon" }, "Notes."),
+  "library/moon/index.md": page({ id: "SRC", type: "reference", title: "The Moon" }, "Notes."),
 };
 
 const candidate = (title: string, category: string) => ({
@@ -79,7 +79,7 @@ describe("knowledge proposed by an index, added without review", () => {
       ...BASE,
       "library/moon/index.md": page({
         id: "SRC",
-        type: "source",
+        type: "reference",
         title: "The Moon",
         category: "SCI",
       }),

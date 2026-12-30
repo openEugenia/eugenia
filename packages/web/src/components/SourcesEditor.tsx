@@ -34,7 +34,7 @@ export function SourcesEditor({
     onDraftsChange(drafts.map((d) => (d.key === key ? { ...d, ...patch } : d)));
   const addDraft = (): void => {
     const key = newSourceKey();
-    onDraftsChange([...drafts, { key, title: "", kind: "web", url: "", authors: "" }]);
+    onDraftsChange([...drafts, { key, title: "", kind: "website", url: "", authors: "" }]);
     onChange([...sources, { ref: key }]);
   };
 

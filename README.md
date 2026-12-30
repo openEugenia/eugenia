@@ -34,8 +34,8 @@ App: <https://openeugenia.github.io/eugenia/> · Specification: [`specifications
 With the CLI (Node.js 22.12 or later, pnpm 10, [GitHub CLI](https://cli.github.com/) logged in):
 
 ```sh
-git clone https://github.com/openEugenia/eugenia.git && cd eugenia
-pnpm install && pnpm --filter @openeugenia/cli build
+git clone --recurse-submodules https://github.com/openEugenia/eugenia.git && cd eugenia
+pnpm install && pnpm --filter "@openeugenia/cli..." build
 node packages/cli/dist/eugenia.mjs init ../my-wiki --title "My wiki" --github
 ```
 
@@ -55,6 +55,12 @@ private repository.
 Anyone can read your public part with `?repo=<account>/<public-repository>`; with your token, you
 also see the private part.
 
+### Convert a wiki of an earlier version
+
+A wiki created before Eugenia was built on [MooD](https://github.com/openEugenia/MooD) is converted
+once, in one commit: the app offers it to its owner when the wiki is opened, and `eugenia migrate`
+does the same in a clone. See [docs/format.md](docs/format.md#converting-a-wiki-of-format-2).
+
 ### Publish the public part
 
 Every push to the private repository triggers the [`openEugenia/eugenia`](action.yml) action,
@@ -69,7 +75,7 @@ that public knowledge can still cite them. See [docs/publication.md](docs/public
 | **Unified graph** | The main interface of a wiki — a single graph, from which everything is done: categories, knowledge, flashcards and the answers given to them, the library and its sources with the parts of their index and the knowledge they propose to add, discussions and their messages, in one tree drawn with xyflow (a color and a card style per kind, only the parent-child links, no legend). Each card shows its sub-elements in the middle and two folded groups, a logo and a number each: its **sources** above (the library under the root, with its quick search; the sources filed in a category or cited by a knowledge item, each with its whole tree), its **discussions** below; a click, or **S** and **D**, unfolds them. Around the active card, centered at its real size: its branch from the root (on one straight line), its siblings and its children — in a conversation too, the whole thread grey. A card shows only what matters — its title, what it holds (a logo and a number per kind), its description (for the root, a summary of the categories of knowledge of the wiki), its mastery, its visibility icon — and an input to write to Eugenia about it; a source always gives access to its original (its address, its file; a recording is played in the card); a knowledge item proposed by an index is added in one click, then shown under the source as the knowledge item of the wiki itself (the same: flashcards, mastery, quizzes) — a quiz can be started from a source or a part of its index. Enter discusses a page, replies under a message, answers a flashcard (judged at once, the answer added under it), searches the library; every element can start a discussion (a knowledge item to add too); every other action is a command, listed as soon as the input has the focus (`/quiz`, `/ask`, `/note`, `/extract`, `/import`, `/source`, `/category`, `/knowledge`, `/flashcard`, `/add`, `/review`, `/edit`, `/move`, `/delete`, `/page`…), so the page of a card is no longer needed. A file dropped on the graph joins the library. The arrow keys move through the hierarchy; the space bar (or a double click) opens the page of the active card in a window over the graph, and the menu (M) gathers everything else. The active card and what the window shows are in the address (`?repo=…&at=…&open=…`). The side tree is optional, hidden at first. |
 | **Wiki** | Collapsible tree of categories and atomic knowledge (each branch shows how many sources and discussions it holds, opening the filtered Library or Discussions), sub-wiki descriptions (written in the first person), mastery gauges, knowledge that "needs a source" flagged, backlinks, full-text search or search by meaning across pages, discussions and source indexes (Mistral embeddings), dashboard. |
 | **Library** | Sources (book, article, website, video, audio, document), each filed in a category of the wiki, all of them under the Library node of the graph (quick search by title, author, tag), filters by category, kind and tag, personal file never published, knowledge that cites each source. A **recording** of any size added from the graph becomes a source at once: transcribed into plain text by Mistral (Voxtral) — cut into parts beyond 60 minutes or 500 MB —, the recording itself never kept, then indexed like any other source (a PDF or a text is kept as its original). Private sources show only their bibliographic record in the public part. |
-| **Indexing** | Each new or changed source is indexed by a Mistral model of your choice (Mistral Small without reasoning by default; Mistral Large, Mistral Small with reasoning, Ministral 14B or 8B): a knowledge tree (topics, ideas, arguments, examples, conclusions) with the knowledge worth extracting, stored like the wiki in its `_index/` folder (one page per node), browsed like the wiki, published with public sources. Descriptions of about a hundred words when the source develops a part, checked against the source (nothing the source does not say). The proposed knowledge stays a proposal: you add one item or all of them in one click, without review, or review them first; it goes to the category of the source or below it. Every indexed page and section shows its embedding vector. Long sources are read in parts. `eugenia index` indexes in a batch. |
+| **Indexing** | Each new or changed source is indexed by a Mistral model of your choice (Mistral Small without reasoning by default; Mistral Large, Mistral Small with reasoning, Ministral 14B or 8B): a knowledge tree (topics, ideas, arguments, examples, conclusions) with the knowledge worth extracting, stored like the wiki in its `_index/` folder (one folder per section), browsed like the wiki, published with public sources. Descriptions of about a hundred words when the source develops a part, checked against the source (nothing the source does not say). The proposed knowledge stays a proposal: you add one item or all of them in one click, without review, or review them first; it goes to the category of the source or below it. Every indexed page and section shows its embedding vector. Long sources are read in parts. `eugenia index` indexes in a batch. |
 | **Editing** | Categories and sources in Markdown (CodeMirror), atomic knowledge (statement, bold target, library sources with location), flashcards (question, answer), links by title search (`[[`). Renaming or moving a page rewrites its incoming links. All changes go out in a single commit. |
 | **Visibility** | Private by default; a public page never has a private ancestor; links to private content become text on publication; personal files and quizzes are never published; private sources only publish their bibliographic record. |
 | **Extraction** | From a source, a discussion, a quick note, a pasted text or a PDF (which becomes a source): highlighting by Eugenia and by you, proposals of knowledge and of its first flashcard, then the categories that best group the knowledge of the document, as Wikipedia would (existing ones, or new ones to review), and creation in one commit. Eugenia also proposes new flashcards for a knowledge item. |
@@ -86,16 +92,18 @@ notifications, social features (similarity between wikis, public discussions, ne
 ## Repository layout
 
 ```
+mood/     MooD, the library Eugenia is built on (git submodule, its own repository): Markdown files
+          as typed nodes, their tree, links, descriptions, discussions, indexes and embeddings.
 packages/
-  core/   Data model: three spaces (wiki, library, discussions) and their common hierarchy,
-          page format, tree, source indexes, embeddings, naming, links, visibility,
-          publication, stale descriptions, mastery algorithm. No browser or Node dependency.
+  core/   Data model, on top of MooD: the classes of a wiki, its three spaces (wiki, library,
+          discussions) and their common hierarchy, visibility, publication, conversion of the
+          earlier formats, mastery algorithm. No browser or Node dependency.
   ai/     Eugenia: providers (Claude through the official SDK, OpenAI-compatible, Ollama),
           prompts (prompts/*.md) and tasks (extraction, categorization, flashcards,
           descriptions, evaluation, discussion, quick note, indexing of sources, questions
           about the tree).
-  cli/    `eugenia init | validate | publish | summarize | index | embed`, built into a single file
-          and used by the publication action.
+  cli/    `eugenia init | validate | publish | summarize | index | embed | migrate`, built into a
+          single file and used by the publication action.
   web/    React app (PWA): views, git synchronization, offline copy.
 examples/demo-wiki/   Demo wiki (typical private repository).
 docs/                 Storage format, publication.
@@ -108,7 +116,8 @@ specifications/       Specification and functional documentation.
 Prerequisites: Node.js 22.12 or later, pnpm 10 (`npx pnpm@10` works).
 
 ```sh
-pnpm install
+git submodule update --init   # MooD, unless you cloned with --recurse-submodules
+pnpm install                  # also builds MooD
 pnpm dev          # app on http://localhost:5173/eugenia/
 pnpm test         # unit tests (core, ai, cli, web)
 pnpm test:e2e     # end-to-end tests (Playwright; GitHub and Claude simulated)

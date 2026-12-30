@@ -5,6 +5,7 @@ import type { ProviderKind, ReasoningEffort } from "@openeugenia/ai";
 import { embedCommand } from "./commands/embed.ts";
 import { indexCommand } from "./commands/index-sources.ts";
 import { initCommand } from "./commands/init.ts";
+import { migrateCommand } from "./commands/migrate.ts";
 import { publishCommand } from "./commands/publish.ts";
 import { summarizeCommand } from "./commands/summarize.ts";
 import { validateCommand } from "./commands/validate.ts";
@@ -34,6 +35,10 @@ Commands:
       --json                   Result in JSON format
       --no-links               Does not check internal links
 
+  migrate [folder]      Converts a wiki of an earlier version of Eugenia to the current format.
+      --force                  Even if git does not have the current state of the folder
+      --dry-run                Shows what would be done
+
   publish [folder]      Publishes the public nodes to the public repository (a single commit).
       --target <o/n>           Target public repository
       --out <folder>           Also writes the public tree to this empty folder
@@ -58,7 +63,7 @@ Commands:
 
   index [folder]        Generates the missing or stale source indexes: a model reads each source
                         and describes its whole content as a knowledge tree, with the knowledge
-                        worth extracting, in its _index/ folder (one index.md per node).
+                        worth extracting, in its _index/ folder (one index.md per section).
       --force                  Also regenerates current indexes
       --node <id|folder>       One source, or the sources filed in a category
       --extract                Also adds the proposed knowledge to the wiki (new items
@@ -172,6 +177,16 @@ export async function main(argv: string[], log: Logger = consoleLogger): Promise
       });
       return validateCommand(
         { dir, json: values.json === true, links: values.links !== false },
+        log,
+      );
+    }
+    case "migrate": {
+      const { values, dir } = parse(rest, {
+        force: { type: "boolean", default: false },
+        "dry-run": { type: "boolean", default: false },
+      });
+      return migrateCommand(
+        { dir, dryRun: values["dry-run"] === true, force: values.force === true },
         log,
       );
     }

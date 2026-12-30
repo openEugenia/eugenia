@@ -1,12 +1,12 @@
 /**
- * Creation of extracted knowledge in one batch of changes (§8.1, §8.6): the categories planned
+ * Creation of extracted knowledge in one batch of changes: the categories planned
  * by Eugenia, then the knowledge items, each with its first flashcard, citing the source they
  * were extracted from. Used for the knowledge proposed by the index of a source, added to the
  * wiki without review.
  */
 import { categoryForSource } from "./hierarchy.ts";
 import { createFlashcard, createPage, updatePage, type WikiView } from "./operations.ts";
-import { serializeKnowledgeBody } from "./pages.ts";
+import { serializeKnowledgeBody } from "./bodies.ts";
 import type { KnowledgeCandidate } from "./source-index.ts";
 import type { WikiTree } from "./tree.ts";
 import type { FileChange, SourceRef } from "./types.ts";

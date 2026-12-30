@@ -4,6 +4,8 @@ dev-dist/
 coverage/
 specifications/
 examples/
+packages/cli/test/fixtures/
 packages/web/src/vendor/
 packages/ai/src/prompts/defaults.generated.ts
 *.md
+mood/

@@ -1,0 +1,7 @@
+title: Demo wiki
+root: wiki/
+library: library/
+discussions: discussions/
+private_repo: alice/eugenia-wiki
+default_visibility: private
+folder_name_max_length: 32

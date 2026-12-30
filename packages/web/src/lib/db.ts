@@ -3,7 +3,7 @@
  * None of this leaves the device.
  */
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
-import type { DiscussionMeta, PageMeta, RepoFile } from "@openeugenia/core";
+import type { RepoFile } from "@openeugenia/core";
 import type { PendingState } from "./pending.ts";
 import type { Settings } from "./settings.ts";
 
@@ -18,10 +18,10 @@ export interface Snapshot {
   /** The repository is private (owner mode): writing allowed. */
   isPrivate?: boolean;
   files: RepoFile[];
-  /** Metadata from `index.json` (anonymous mode). */
-  metas?: Record<string, PageMeta>;
-  /** Published discussions, from `index.json` (anonymous mode). */
-  discussions?: Record<string, DiscussionMeta>;
+  /** Texts known without reading the files, by path: those of `index.json`, or converted ones. */
+  texts?: Record<string, string>;
+  /** A wiki of an earlier format, shown converted: where its files really are, if elsewhere. */
+  origins?: Record<string, string>;
   /** Associated public repository, if known. */
   publicRepo?: string;
   fetchedAt: string;

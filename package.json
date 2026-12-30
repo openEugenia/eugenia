@@ -10,13 +10,14 @@
     "node": ">=22.12"
   },
   "scripts": {
+    "prepare": "pnpm --filter @openeugenia/mood build",
     "dev": "pnpm --filter @openeugenia/web dev",
     "build": "pnpm --filter @openeugenia/ai prompts && pnpm -r build",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "pnpm --filter @openeugenia/web test:e2e",
     "test:live": "pnpm --filter @openeugenia/ai test:live",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm --filter './packages/*' typecheck",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "eugenia": "node packages/cli/dist/eugenia.mjs"

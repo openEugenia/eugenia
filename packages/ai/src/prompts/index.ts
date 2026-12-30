@@ -21,15 +21,13 @@ export function renderPrompt(
   overrides: PromptOverrides = {},
   variables: PromptVariables = {},
 ): string {
-  const raw = overrides[name] ?? DEFAULT_PROMPTS[name];
-  const parsed = parseDocument(raw);
-  const text = parsed.hasFrontmatter ? parsed.body : raw;
+  const { body } = parseDocument(overrides[name] ?? DEFAULT_PROMPTS[name]);
   const vars: PromptVariables = {
     wiki_title: "my wiki",
     today: new Date().toISOString().slice(0, 10),
     ...variables,
   };
-  return text
+  return body
     .replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (match, key: string) => vars[key] ?? match)
     .trim();
 }

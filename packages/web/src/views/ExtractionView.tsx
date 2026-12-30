@@ -152,21 +152,16 @@ export function ExtractionView({
   const node = id ? derived.tree.nodes.get(id) : undefined;
   const isSourceNode = node?.type === "source" && !node.virtual;
   const nodeText = useText(isSourceNode ? node.indexPath : undefined);
-  // A discussion, read whole (a conversation: its index and its message files).
+  // A discussion, read whole.
   const [discussionDoc, setDiscussionDoc] = useState<DiscussionDocument | null>(null);
   useEffect(() => {
     const workspace = useWiki.getState().workspace;
     if (!discussion || !workspace) return;
-    let cancelled = false;
-    readDiscussion(workspace, discussion).then(
-      (doc) => {
-        if (!cancelled) setDiscussionDoc(doc);
-      },
-      (error: unknown) => toast(errorMessage(error), "error"),
-    );
-    return () => {
-      cancelled = true;
-    };
+    try {
+      setDiscussionDoc(readDiscussion(workspace, discussion));
+    } catch (error) {
+      toast(errorMessage(error), "error");
+    }
   }, [discussion]);
   const discussionEntry = discussion
     ? derived.discussions.find((d) => d.path === discussion)

@@ -1,0 +1,401 @@
+{
+  "format": "eugenia-index",
+  "version": 4,
+  "generated": "2026-12-30T15:37:24.752Z",
+  "title": "Demo wiki",
+  "root": "wiki",
+  "library": "library",
+  "discussions": "discussions",
+  "rootId": "01M6B5CJM0EDQQYQ3XR5ZN1ACK",
+  "files": [
+    {
+      "path": ".notes/config.yml",
+      "sha": "82a33199f808c5e4659acfa5e56cff9e8e545b4b",
+      "size": 161
+    },
+    {
+      "path": "library/article-on-lilith/index.md",
+      "sha": "0dace9dce69ddb436194f8634456f2251ce92a0f",
+      "size": 220
+    },
+    {
+      "path": "library/discourse-on-the-method/_index/index.md",
+      "sha": "3e30f0500a9ba014bbcc156385c31bbbbf9f9ef8"
+    },
+    {
+      "path": "library/discourse-on-the-method/index.md",
+      "sha": "ddbc63500220cc4bf28124da0dd1749472d33a11",
+      "size": 402
+    },
+    {
+      "path": "library/wikipedia-black-moon-lilith/_index/a-point-not-a-body/index.md",
+      "sha": "9bd72aa0e68410679e94f34c63a758a0d4fa7d09"
+    },
+    {
+      "path": "library/wikipedia-black-moon-lilith/_index/a-slow-cycle/index.md",
+      "sha": "6065aeddd7b05a465962e21a5d5e7aeae45500b2"
+    },
+    {
+      "path": "library/wikipedia-black-moon-lilith/_index/index.md",
+      "sha": "bf5567aad45fd25486f38bfd2ef1f9c15021f923"
+    },
+    {
+      "path": "library/wikipedia-black-moon-lilith/_index/mean-and-true-black-moon/index.md",
+      "sha": "489a086c603d5ce9b86c4b5ffcd2c688897bdde6"
+    },
+    {
+      "path": "library/wikipedia-black-moon-lilith/_index/the-name/index.md",
+      "sha": "b4c1447f3145a8271b7920d3f5acb7e6956ae14a"
+    },
+    {
+      "path": "library/wikipedia-black-moon-lilith/index.md",
+      "sha": "c297f1862c1b38f4d13c4412e15977ee991ded6d",
+      "size": 968
+    },
+    {
+      "path": "library/wikipedia-lilith/_index/index.md",
+      "sha": "434779f3681de9f57002ba116e4c148dc190d829"
+    },
+    {
+      "path": "library/wikipedia-lilith/index.md",
+      "sha": "132f98adc4fd69d9126b30a5e542465263d6aba1",
+      "size": 392
+    },
+    {
+      "path": "README.md",
+      "sha": "06f704fbcb6fdc7d778ea5bc3923cf0a47052311",
+      "size": 337
+    },
+    {
+      "path": "wiki/_summary.md",
+      "sha": "621118005c4570760169efddb79131888b73412f",
+      "size": 482
+    },
+    {
+      "path": "wiki/index.md",
+      "sha": "f05eda90d10e0c4ba0130f9236862e8719d6fa3b",
+      "size": 491
+    },
+    {
+      "path": "wiki/religion-and-beliefs/_summary.md",
+      "sha": "011328345a50fdd7d3a55c6e5a94e46bd3c74c32",
+      "size": 454
+    },
+    {
+      "path": "wiki/religion-and-beliefs/index.md",
+      "sha": "47d6ab91fedee5baf36628d4d18d44a870128e72",
+      "size": 222
+    },
+    {
+      "path": "wiki/religion-and-beliefs/lilith-adam-s-first-wife/according-to-the-alphabet-of-ben/index.md",
+      "sha": "4567297ab578fa64bbf6befeb987390b313aed78",
+      "size": 354
+    },
+    {
+      "path": "wiki/religion-and-beliefs/lilith-adam-s-first-wife/index.md",
+      "sha": "f10cd60311c24a47159163279702f5564d6ac438",
+      "size": 426
+    },
+    {
+      "path": "wiki/religion-and-beliefs/lilith/index.md",
+      "sha": "53edbeecfc48e96b9f8dd491776144f9be983393",
+      "size": 385
+    },
+    {
+      "path": "wiki/religion-and-beliefs/lilith/what-inspired-the-figure-of/index.md",
+      "sha": "0deebdb20281e15c6362758cde5f7f569dad60ab",
+      "size": 295
+    },
+    {
+      "path": "wiki/religion-and-beliefs/lilith/what-is-the-name-of-the-female/index.md",
+      "sha": "f9efc2041d9c7e3dd83822e77945cbda33989950",
+      "size": 345
+    },
+    {
+      "path": "wiki/science/_summary.md",
+      "sha": "743d811d2a5bba76149a2f1eeeb3bc58923b339c",
+      "size": 335
+    },
+    {
+      "path": "wiki/science/astronomy/_summary.md",
+      "sha": "7c61a9dcb56da2efa129e3076eb327e1b15cc716",
+      "size": 493
+    },
+    {
+      "path": "wiki/science/astronomy/apogee/index.md",
+      "sha": "c9f537d0424fd774e0be337462aee516ee30e389",
+      "size": 292
+    },
+    {
+      "path": "wiki/science/astronomy/apogee/what-is-the-name-of-the-point-of/index.md",
+      "sha": "7bf6c045895ed85c8e91ca9447715a78bc04be8f",
+      "size": 345
+    },
+    {
+      "path": "wiki/science/astronomy/black-moon/index.md",
+      "sha": "b88e535bf92dce6a8dc90b0594b2e96b0898c190",
+      "size": 468
+    },
+    {
+      "path": "wiki/science/astronomy/black-moon/what-is-the-name-of-the-apogee/index.md",
+      "sha": "73ba0bcab4722d8ec4c0e0c7af4c95d757bef75a",
+      "size": 339
+    },
+    {
+      "path": "wiki/science/astronomy/index.md",
+      "sha": "b11afe329b9266190f1d76d1d2de344472c5d319",
+      "size": 191
+    },
+    {
+      "path": "wiki/science/index.md",
+      "sha": "2b5d2719781bc690bdaa6c9360af5fbfe3161aab",
+      "size": 157
+    }
+  ],
+  "nodes": [
+    {
+      "id": "01M6B5CJM0EDQQYQ3XR5ZN1ACK",
+      "path": "wiki",
+      "type": "category",
+      "title": "Demo wiki",
+      "visibility": "public",
+      "parent": null,
+      "created": "2026-11-01T09:00:00Z",
+      "updated": "2026-11-01T09:00:00Z",
+      "description": "This is my wiki: I gather knowledge about the figure of Lilith in Jewish tradition and about the orbit of the Moon. The two branches meet: the Black Moon, apogee of the lunar orbit, is also called Lilith by astrologers."
+    },
+    {
+      "id": "01M6NACZ40H8ERX9S8220DYTMW",
+      "path": "library/discourse-on-the-method",
+      "type": "source",
+      "title": "Discourse on the Method",
+      "visibility": "public",
+      "parent": "virtual:library",
+      "tags": [
+        "philosophy"
+      ],
+      "created": "2026-11-05T07:40:00Z",
+      "updated": "2026-11-05T07:40:00Z",
+      "description": "Treatise by René Descartes, published in Leiden in 1637, in which he sets out his method \"of rightly conducting one's reason and seeking truth in the sciences\".",
+      "kind": "book",
+      "authors": [
+        "René Descartes"
+      ],
+      "published": "1637"
+    },
+    {
+      "id": "01M6G9KPP03D31H8CGR4EZWQ50",
+      "path": "library/wikipedia-black-moon-lilith",
+      "type": "source",
+      "title": "Wikipedia: Black Moon Lilith",
+      "visibility": "public",
+      "parent": "virtual:library",
+      "tags": [
+        "astronomy",
+        "astrology"
+      ],
+      "created": "2026-11-03T08:50:00Z",
+      "updated": "2026-11-03T08:50:00Z",
+      "description": "Article on the astrologers' Black Moon, the apogee of the lunar orbit. My reading notes:",
+      "kind": "web",
+      "url": "https://en.wikipedia.org/wiki/Black_Moon_Lilith",
+      "category": "01M6BSZRC0GMZD0N3KYADANR5K"
+    },
+    {
+      "id": "01M6DKS4209DK53G50GBPV3WD6",
+      "path": "library/wikipedia-lilith",
+      "type": "source",
+      "title": "Wikipedia: Lilith",
+      "visibility": "public",
+      "parent": "virtual:library",
+      "tags": [
+        "mythology"
+      ],
+      "created": "2026-11-02T07:50:00Z",
+      "updated": "2026-11-02T07:50:00Z",
+      "description": "Article of the collaborative encyclopedia on the figure of Lilith, from Mesopotamian mythology to medieval Jewish traditions.",
+      "kind": "web",
+      "url": "https://en.wikipedia.org/wiki/Lilith",
+      "category": "01M6B8TE80FWZWZ9A13320JP2Z"
+    },
+    {
+      "id": "01M6B8TE80FWZWZ9A13320JP2Z",
+      "path": "wiki/religion-and-beliefs",
+      "type": "category",
+      "title": "Religion and beliefs",
+      "visibility": "public",
+      "parent": "01M6B5CJM0EDQQYQ3XR5ZN1ACK",
+      "order": 1,
+      "created": "2026-11-01T10:00:00Z",
+      "updated": "2026-11-01T10:00:00Z",
+      "description": "In this part, I look at the figure of Lilith in Jewish tradition: a female demon inspired by a Mesopotamian deity, she is presented in the Alphabet of Ben Sira as Adam's first wife, before Eve."
+    },
+    {
+      "id": "01M6BPHWR00VX9TQG7VPS616CF",
+      "path": "wiki/science",
+      "type": "category",
+      "title": "Science",
+      "visibility": "public",
+      "parent": "01M6B5CJM0EDQQYQ3XR5ZN1ACK",
+      "order": 2,
+      "created": "2026-11-01T11:00:00Z",
+      "updated": "2026-11-01T11:00:00Z",
+      "description": "For now, my Science branch is devoted to astronomy, around the orbit of the Moon: its apogee and the Black Moon."
+    },
+    {
+      "id": "01M6DP0H707WPFZNQATGBZG5SB",
+      "path": "wiki/religion-and-beliefs/lilith",
+      "type": "knowledge",
+      "title": "Lilith",
+      "visibility": "public",
+      "parent": "01M6B8TE80FWZWZ9A13320JP2Z",
+      "tags": [
+        "mythology"
+      ],
+      "created": "2026-11-02T08:29:00Z",
+      "updated": "2026-11-02T08:29:00Z",
+      "description": "Lilith is a female demon of Jewish tradition, inspired by a deity of Mesopotamian origin.",
+      "extracted_from": "01M6BK4140P9T3R69AH4Y8K1PA",
+      "refs": [
+        "01M6BK4140P9T3R69AH4Y8K1PA",
+        "01M6DKS4209DK53G50GBPV3WD6"
+      ],
+      "sourced": true
+    },
+    {
+      "id": "01M6DP1EGGHDXG1K1X52VERQVS",
+      "path": "wiki/religion-and-beliefs/lilith-adam-s-first-wife",
+      "type": "knowledge",
+      "title": "Lilith, Adam's first wife",
+      "visibility": "public",
+      "parent": "01M6B8TE80FWZWZ9A13320JP2Z",
+      "tags": [
+        "mythology"
+      ],
+      "created": "2026-11-02T08:29:30Z",
+      "updated": "2026-11-02T08:29:30Z",
+      "description": "In the Jewish legends that spread in the Middle Ages, Lilith is presented, according to the Alphabet of Ben Sira, as Adam's first wife, before Eve.",
+      "extracted_from": "01M6BK4140P9T3R69AH4Y8K1PA",
+      "refs": [
+        "01M6BK4140P9T3R69AH4Y8K1PA"
+      ],
+      "sourced": true
+    },
+    {
+      "id": "01M6BSZRC0GMZD0N3KYADANR5K",
+      "path": "wiki/science/astronomy",
+      "type": "category",
+      "title": "Astronomy",
+      "visibility": "public",
+      "parent": "01M6BPHWR00VX9TQG7VPS616CF",
+      "created": "2026-11-01T11:30:00Z",
+      "updated": "2026-11-01T11:30:00Z",
+      "description": "Here I gather astronomy knowledge about the lunar orbit: the apogee, the point of a satellite's orbit farthest from the Earth, and the Black Moon, the name given to the apogee of the Moon's orbit, which astrologers…"
+    },
+    {
+      "id": "01M6BFP5G0AG007JPRV097SDAH",
+      "path": "wiki/religion-and-beliefs/lilith-adam-s-first-wife/according-to-the-alphabet-of-ben",
+      "type": "flashcard",
+      "title": "According to the Alphabet of Ben Sira, what role do medieval Jewish legends…",
+      "visibility": "public",
+      "parent": "01M6DP1EGGHDXG1K1X52VERQVS",
+      "created": "2026-11-02T08:31:00Z",
+      "updated": "2026-11-02T08:31:00Z",
+      "description": "According to the Alphabet of Ben Sira, what role do medieval Jewish legends give Lilith?"
+    },
+    {
+      "id": "01M6R1C5M0PHY471KSAY0R0Q8J",
+      "path": "wiki/religion-and-beliefs/lilith/what-inspired-the-figure-of",
+      "type": "flashcard",
+      "title": "What inspired the figure of Lilith?",
+      "visibility": "public",
+      "parent": "01M6DP0H707WPFZNQATGBZG5SB",
+      "created": "2026-11-06T09:00:00Z",
+      "updated": "2026-11-06T09:00:00Z",
+      "description": "What inspired the figure of Lilith, a female demon of Jewish tradition?"
+    },
+    {
+      "id": "01M6BC89W0J04TZ0V9ZXT186H6",
+      "path": "wiki/religion-and-beliefs/lilith/what-is-the-name-of-the-female",
+      "type": "flashcard",
+      "title": "What is the name of the female demon of Jewish tradition, inspired by a deity…",
+      "visibility": "public",
+      "parent": "01M6DP0H707WPFZNQATGBZG5SB",
+      "created": "2026-11-02T08:30:00Z",
+      "updated": "2026-11-02T08:30:00Z",
+      "description": "What is the name of the female demon of Jewish tradition, inspired by a deity of Mesopotamian origin?"
+    },
+    {
+      "id": "01M6GAPFZ0FMHD7Q6JQAKK3PHP",
+      "path": "wiki/science/astronomy/apogee",
+      "type": "knowledge",
+      "title": "Apogee",
+      "visibility": "public",
+      "parent": "01M6BSZRC0GMZD0N3KYADANR5K",
+      "created": "2026-11-03T09:09:00Z",
+      "updated": "2026-11-03T09:09:00Z",
+      "description": "The apogee is the point of the orbit of a body around the Earth where it is farthest from it.",
+      "refs": [
+        "01M6G9KPP03D31H8CGR4EZWQ50"
+      ],
+      "sourced": true
+    },
+    {
+      "id": "01M6GA4610GKWKVM8WDX8DG6R2",
+      "path": "wiki/science/astronomy/black-moon",
+      "type": "knowledge",
+      "title": "Black Moon",
+      "visibility": "public",
+      "parent": "01M6BSZRC0GMZD0N3KYADANR5K",
+      "tags": [
+        "astrology",
+        "moon"
+      ],
+      "created": "2026-11-03T08:59:00Z",
+      "updated": "2026-11-03T08:59:00Z",
+      "description": "The Black Moon, also called Lilith by astrologers, is the apogee of the Moon's orbit: a point in space and not a celestial body.",
+      "refs": [
+        "01M6G9KPP03D31H8CGR4EZWQ50"
+      ],
+      "sourced": true
+    },
+    {
+      "id": "01M6C0VFM0SQ0N0FZWHWXYHRXB",
+      "path": "wiki/science/astronomy/apogee/what-is-the-name-of-the-point-of",
+      "type": "flashcard",
+      "title": "What is the name of the point of the orbit of a satellite of the Earth that is…",
+      "visibility": "public",
+      "parent": "01M6GAPFZ0FMHD7Q6JQAKK3PHP",
+      "created": "2026-11-03T09:10:00Z",
+      "updated": "2026-11-03T09:10:00Z",
+      "description": "What is the name of the point of the orbit of a satellite of the Earth that is farthest from it?"
+    },
+    {
+      "id": "01M6BXDM00JKTP26XWNJ9K0F26",
+      "path": "wiki/science/astronomy/black-moon/what-is-the-name-of-the-apogee",
+      "type": "flashcard",
+      "title": "What is the name of the apogee of the lunar orbit, which astrologers also call…",
+      "visibility": "public",
+      "parent": "01M6GA4610GKWKVM8WDX8DG6R2",
+      "created": "2026-11-03T09:00:00Z",
+      "updated": "2026-11-03T09:00:00Z",
+      "description": "What is the name of the apogee of the lunar orbit, which astrologers also call Lilith?"
+    },
+    {
+      "id": "01M6BK4140P9T3R69AH4Y8K1PA",
+      "path": "library/article-on-lilith",
+      "type": "source",
+      "title": "Article on Lilith",
+      "visibility": "private",
+      "parent": "virtual:library",
+      "kind": "article",
+      "authors": [
+        "Jane Doe"
+      ],
+      "url": "https://example.org/lilith",
+      "published": "2019",
+      "category": "01M6B8TE80FWZWZ9A13320JP2Z"
+    }
+  ],
+  "discussionList": []
+}

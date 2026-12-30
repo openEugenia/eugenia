@@ -134,8 +134,7 @@ export function TreeView({
     const hasChildren = visibleChildren.length > 0;
     const sourceCount = counts.sources.get(node.id) ?? 0;
     const discussionCount = counts.discussions.get(node.id) ?? 0;
-    const stale =
-      owner && ["stale", "missing"].includes(summaryStates.private.get(node.id)?.status ?? "");
+    const stale = owner && ["stale", "missing"].includes(summaryStates.private.get(node.id) ?? "");
     const branchMastery = branch.get(node.id);
     const dragProps =
       canEdit && node.id !== tree.rootId

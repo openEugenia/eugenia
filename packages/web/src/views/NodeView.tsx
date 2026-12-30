@@ -34,10 +34,10 @@ import {
   currentMastery,
   dayNumber,
   dayToDate,
+  elementVector,
   flashcardsUnder,
   knowledgeOf,
   masteryCurve,
-  pageVector,
   parseFlashcardBody,
   parseKnowledgeBody,
   parsePage,
@@ -95,7 +95,7 @@ function Description({ node }: { node: WikiNode }) {
   const file = node.summaries.private ?? node.summaries.public;
   const { data, loading } = useText(file?.path);
   const state = owner ? derived.summaryStates.private.get(node.id) : undefined;
-  if (!file && !(owner && state?.status === "missing")) return null;
+  if (!file && !(owner && state === "missing")) return null;
   const summary = data ? parseSummary(data) : undefined;
   return (
     <section className="description oe-frame" aria-label="Sub-wiki description">
@@ -104,23 +104,22 @@ function Description({ node }: { node: WikiNode }) {
           Description
         </span>
         <SummaryStatusBadge state={state} />
-        {editable && (state?.status === "stale" || state?.status === "missing") && (
+        {editable && (state === "stale" || state === "missing") && (
           <a
             className="oe-button oe-button--ghost oe-button--sm"
             href={href({ name: "summaries", id: node.id })}
           >
-            <RefreshCw aria-hidden="true" />{" "}
-            {state.status === "missing" ? "Generate" : "Regenerate"}
+            <RefreshCw aria-hidden="true" /> {state === "missing" ? "Generate" : "Regenerate"}
           </a>
         )}
       </div>
       {loading && <p className="muted">Loading…</p>}
       {summary && <Markdown text={summary.body} path={file!.path} />}
       {!file && <p className="muted">This sub-wiki has no description yet.</p>}
-      {summary?.fields.generated && (
+      {summary?.generated && (
         <p className="muted small" style={{ marginTop: "0.5rem" }}>
-          Generated on {formatDate(summary.fields.generated)}
-          {summary.fields.model ? ` by ${summary.fields.model}` : ""}
+          Generated on {formatDate(summary.generated)}
+          {summary.model ? ` by ${summary.model}` : ""}
         </p>
       )}
     </section>
@@ -857,7 +856,7 @@ export function NodeView({ id }: { id: string }) {
       {!node.virtual && node.type !== "flashcard" && (
         <EmbeddingPanel
           name={node.title}
-          load={() => pageVector(useWiki.getState().workspace!, node)}
+          load={() => elementVector(useWiki.getState().workspace!, node.id)}
         />
       )}
 

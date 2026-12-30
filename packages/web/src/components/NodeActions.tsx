@@ -51,7 +51,6 @@ export async function moveWithConfirmation(nodeId: string, parentId: string): Pr
   });
   if (!ok) return;
   try {
-    await workspace.prefetchMarkdown();
     const changes = await moveNode(workspace, nodeId, parentId);
     await stage(changes, `Move "${node.title}" under "${parent.title}"`);
     toast("Page moved (waiting to be saved).", "success");
@@ -82,7 +81,6 @@ export function DeleteDialog({
   const remove = async (): Promise<void> => {
     if (!workspace) return;
     try {
-      await workspace.prefetchMarkdown();
       const changes = await deleteNode(workspace, node.id, { recursive });
       await stage(changes, `Delete "${node.title}"${count ? ` and ${count} page(s)` : ""}`);
       onClose();

@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ListTree, Sparkles } from "lucide-react";
-import { ancestors, pageIndexPaths, type SimilarityHit } from "@openeugenia/core";
+import { ancestors, type SimilarityHit } from "@openeugenia/core";
 import { MasteryMeter } from "../components/charts.tsx";
 import {
   DiscussionKindIcon,
@@ -44,7 +44,6 @@ export function SearchView({ q }: { q?: string }) {
   const version = useWiki((s) => s.version);
   const [query, setQuery] = useState(q ?? "");
   const [filters, setFilters] = useState<SearchFilters>({});
-  const [loadedContents, setLoadedContents] = useState(0);
   const editable = useCanEdit();
   const settings = useSettings((s) => s.settings);
   const embeddingModel = owner && hasEmbeddings(settings) ? embeddingModelOf(settings) : undefined;
@@ -55,22 +54,6 @@ export function SearchView({ q }: { q?: string }) {
   const [indexing, setIndexing] = useState<{ done: number; total: number } | null>(null);
   useEffect(() => setQuery(q ?? ""), [q]);
 
-  // When reading the public part, contents are loaded in the background for the index.
-  useEffect(() => {
-    if (!workspace || workspace.mode === "owner") return;
-    const files = pageIndexPaths(derived.config, derived.files.keys()).map((p) =>
-      derived.files.get(p)!,
-    );
-    let cancelled = false;
-    void workspace.prefetch(files).then(
-      () => !cancelled && setLoadedContents((n) => n + 1),
-      () => undefined,
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [workspace, derived]);
-
   const index = useMemo(() => {
     const idx = createIndex();
     const docs = [...derived.tree.nodes.values()].map((n) =>
@@ -79,7 +62,7 @@ export function SearchView({ q }: { q?: string }) {
     idx.addAll(docs);
     return { idx, docs: new Map(docs.map((d) => [d.id, d])) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [derived.tree, workspace, version, loadedContents]);
+  }, [derived.tree, workspace, version]);
 
   const tags = useMemo(
     () => [...new Set([...derived.tree.nodes.values()].flatMap((n) => n.tags))].sort(),

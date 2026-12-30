@@ -51,7 +51,6 @@ import {
   newMessage,
   readDiscussion,
   readSourceIndex,
-  sourceIndexPages,
   threadOf,
   type DiscussionDocument,
   type SourceIndexNode,
@@ -237,7 +236,6 @@ function activityTitle(route: Route, derived: Derived): string {
 }
 
 /** Index of a source, read when the source is shown open; `sha`: of its root page. */
-type LoadedIndex = { sha: string; root: SourceIndexNode | null };
 
 function reducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -326,7 +324,6 @@ function Graph({ state }: { state: GraphState }) {
   // Child last visited from each card (parent → child): the right arrow goes back to it.
   const [trail, setTrail] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [sizes, setSizes] = useState<Map<string, Size>>(new Map());
-  const [indexes, setIndexes] = useState<Map<string, LoadedIndex>>(new Map());
   // Menu of the wiki (M).
   const [menu, setMenu] = useState(false);
   // A page being moved (its destination chosen) or deleted (confirmed).
@@ -343,7 +340,6 @@ function Graph({ state }: { state: GraphState }) {
     () => graphActivity(graphRoute(open ? { open } : {})),
     [graphRoute, open],
   );
-  const loading = useRef(new Set<string>());
   // The view follows a card (none: the active one), centered at its real size, for a moment once
   // it is measured (its text is read, it grows); `until`: set at the first centering.
   // `sticky`: as long as the card grows (Eugenia's answer being written).
@@ -356,56 +352,27 @@ function Graph({ state }: { state: GraphState }) {
   // Until the first centering, the cards jump to their place instead of moving there.
   const snap = useRef(true);
 
-  // Indexes still matching their source.
-  const indexMap = useMemo(() => {
-    const map = new Map<string, SourceIndexNode | null>();
-    for (const [id, loaded] of indexes) {
-      if (tree.nodes.get(id)?.sourceIndex?.root?.sha === loaded.sha) map.set(id, loaded.root);
-    }
-    return map;
-  }, [indexes, tree]);
-
   // The branch of the active card, from the root.
   const path = useMemo(
     () => (wanted ? graphPath(derived, wanted, answering) : null) ?? [focus.id],
     [derived, wanted, focus.id, answering],
   );
+  // The indexes of the sources of this branch: their parts are its next cards.
+  const indexes = useMemo(() => {
+    const map = new Map<string, SourceIndexNode | null>();
+    for (const id of path) {
+      const node = tree.nodes.get(id);
+      if (node?.sourceIndex?.root) map.set(id, readSourceIndex(workspace, node)?.root ?? null);
+    }
+    return map;
+  }, [path, tree, workspace]);
   const graph = useMemo(
-    () => focusGraph(derived, path, indexMap, { pending: answering, libraryQuery, trail }),
-    [derived, path, indexMap, answering, libraryQuery, trail],
+    () => focusGraph(derived, path, indexes, { pending: answering, libraryQuery, trail }),
+    [derived, path, indexes, answering, libraryQuery, trail],
   );
   const { items, activeId } = graph;
   const selected = unselected === activeId ? null : activeId;
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
-
-  // The index of a source is read once, when the source (or a part of it) is active.
-  useEffect(() => {
-    for (const item of items) {
-      const node = item.node;
-      const sha = node?.sourceIndex?.root?.sha;
-      if (item.kind !== "source" || !item.expanded || !node || !sha || indexMap.has(node.id))
-        continue;
-      const key = `${node.id}:${sha}`;
-      if (loading.current.has(key)) continue;
-      loading.current.add(key);
-      const pages = sourceIndexPages(workspace.files.keys(), node).flatMap((path) => {
-        const file = workspace.files.get(path);
-        return file ? [file] : [];
-      });
-      workspace
-        .prefetch(pages)
-        .then(() => readSourceIndex(workspace, node))
-        .then(
-          (doc) =>
-            setIndexes((prev) => new Map(prev).set(node.id, { sha, root: doc?.root ?? null })),
-          (error: unknown) => {
-            setIndexes((prev) => new Map(prev).set(node.id, { sha, root: null }));
-            toast(`Unreadable index of "${node.title}": ${errorMessage(error)}`, "error");
-          },
-        )
-        .finally(() => loading.current.delete(key));
-    }
-  }, [items, indexMap, workspace]);
 
   // The branch of the active card.
   const onBranch = useMemo(() => new Set(graph.branch), [graph.branch]);
@@ -833,7 +800,7 @@ function Graph({ state }: { state: GraphState }) {
 
   /**
    * A message: a new conversation about a page (`node`), under it; or a message in a
-   * conversation, under `parent` (none: its latest message). Saved (one file), made the active
+   * conversation, under `parent` (none: its latest message). Saved (its own file), made the active
    * card; then Eugenia answers it, under it (with an AI).
    */
   const say = useCallback(
@@ -845,7 +812,7 @@ function Graph({ state }: { state: GraphState }) {
         let saved: { path: string; doc: DiscussionDocument };
         try {
           const doc = on.conversation
-            ? await readDiscussion(ws, on.conversation)
+            ? readDiscussion(ws, on.conversation)
             : newConversation(text, on.node ? { about: on.node } : {});
           const parent = on.conversation
             ? (on.parent ?? latestOf(threadOf(doc))?.id ?? null)
@@ -859,7 +826,7 @@ function Graph({ state }: { state: GraphState }) {
         }
         const asked = threadOf(saved.doc).at(-1)!;
         activate(messageGraphId(saved.path, asked.id));
-        const about = saved.doc.fields.about ?? saved.doc.fields.scope_node ?? on.node;
+        const about = saved.doc.fields.about ?? on.node;
         if (hasAI(useSettings.getState().settings)) await answerTo(saved, asked.id, about);
       })();
     },
@@ -874,12 +841,8 @@ function Graph({ state }: { state: GraphState }) {
       if (!m || !ws) return;
       void (async () => {
         try {
-          const doc = await readDiscussion(ws, m.conversation);
-          await answerTo(
-            { path: m.conversation, doc },
-            m.data.id,
-            doc.fields.about ?? doc.fields.scope_node,
-          );
+          const doc = readDiscussion(ws, m.conversation);
+          await answerTo({ path: m.conversation, doc }, m.data.id, doc.fields.about);
         } catch (error) {
           toast(errorMessage(error), "error");
         }

@@ -194,7 +194,7 @@ export function EditorView(props: EditorProps) {
     props.mode === "new" ? props.category : undefined,
   );
   const [categoryPicker, setCategoryPicker] = useState(false);
-  const [kind, setKind] = useState<SourceKind>("web");
+  const [kind, setKind] = useState<SourceKind>("website");
   const [authors, setAuthors] = useState("");
   const [url, setUrl] = useState("");
   const [published, setPublished] = useState("");
@@ -392,7 +392,6 @@ export function EditorView(props: EditorProps) {
       } else {
         targetId = node!.id;
         pageDir = node!.path;
-        if (finalTitle !== node!.title) await workspace.prefetchMarkdown();
         changes.push(
           ...(await updatePage(workspace, node!.id, {
             title: finalTitle,

@@ -1,11 +1,10 @@
 /**
  * `eugenia index`: generates the missing or stale source indexes (§8.6). A Mistral model (a
  * preset, from Ministral to Mistral Large, with or without reasoning) reads each source and
- * describes it as a knowledge tree, with the knowledge worth extracting, written like the wiki
- * in the `_index/` folder of the source (one `index.md` per node).
+ * describes it as a tree of sections, in the `_index/` folder of the source, with the knowledge
+ * worth extracting.
  */
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { resolve } from "node:path";
 import {
   countIndexNodes,
   extractionChanges,
@@ -17,8 +16,6 @@ import {
   sourceIndexDir,
   sourceIndexState,
   sourcesInBranch,
-  type FileChange,
-  type RepoFile,
   type WikiNode,
 } from "@openeugenia/core";
 import {
@@ -112,7 +109,7 @@ export async function indexCommand(options: IndexOptions, log: Logger): Promise<
   const context = { provider, prompts, variables: { wiki_title: wiki.config.title } };
 
   const states = await Promise.all(
-    sourcesOf(wiki, options.node).map((s) => sourceIndexState(wiki.view, s)),
+    sourcesOf(wiki, options.node).map((s) => sourceIndexState(wiki, s)),
   );
   let plan = states.filter((s) => options.force || s.status !== "current");
   const privateCount = plan.filter((s) => !s.node.isPublic).length;
@@ -147,21 +144,6 @@ export async function indexCommand(options: IndexOptions, log: Logger): Promise<
     return 0;
   }
 
-  let files = new Map<string, RepoFile>(wiki.files);
-  const readText = (path: string): Promise<string> => readFile(join(wiki.dir, path), "utf8");
-  const apply = async (changes: readonly FileChange[]): Promise<void> => {
-    for (const change of changes) {
-      const target = join(wiki.dir, change.path);
-      if (change.op === "write") {
-        await mkdir(dirname(target), { recursive: true });
-        await writeFile(target, change.content);
-        files.set(change.path, { path: change.path, sha: "" });
-      } else if (change.op === "delete") {
-        await rm(target, { force: true });
-        files.delete(change.path);
-      }
-    }
-  };
   let written = 0;
   let extracted = 0;
   for (const state of plan) {
@@ -186,29 +168,20 @@ export async function indexCommand(options: IndexOptions, log: Logger): Promise<
       if (error instanceof AIError) throw new CliError(`"${node.title}": ${error.message}`);
       throw error;
     }
-    const changes = sourceIndexChanges({ config: wiki.config, files }, node, {
-      model,
-      textSha: state.textSha,
-      root,
-    });
-    await apply(changes);
-    // The index as the app will read it.
-    const doc = await readSourceIndex({ files, readText }, node);
+    await wiki.apply(await sourceIndexChanges(wiki, node, { model, text: state.text, root }));
+    const doc = readSourceIndex(wiki, node)!;
     written++;
     log.info(
       `  ${green("written")} ${sourceIndexDir(node)}/ ${dim(
-        `(${countIndexNodes(doc!.root)} nodes, ${indexKnowledge(doc!.root).length} knowledge item(s) to extract)`,
+        `(${countIndexNodes(doc.root)} nodes, ${indexKnowledge(doc.root).length} knowledge item(s) to extract)`,
       )}`,
     );
     if (options.extract) {
-      // The knowledge proposed by the index, filed by the model: the wiki is read again first.
-      const current = await loadDiskWiki(wiki.dir);
-      files = new Map(current.files);
-      const source = current.tree.nodes.get(node.id)!;
+      const source = wiki.tree.nodes.get(node.id)!;
       const candidates = newCandidates(
-        current.tree,
+        wiki.tree,
         node.id,
-        indexKnowledge(doc!.root).map((k) => k.candidate),
+        indexKnowledge(doc.root).map((k) => k.candidate),
       );
       if (candidates.length > 0) {
         try {
@@ -220,20 +193,13 @@ export async function indexCommand(options: IndexOptions, log: Logger): Promise<
                   sourceId: source.id,
                   knowledge: candidates.map((c) => ({
                     ...c,
-                    category: source.filedIn ?? current.tree.rootId,
+                    category: source.filedIn ?? wiki.tree.rootId,
                   })),
                   categorized: false,
                 }
-              : await indexExtractionPlan(
-                  context,
-                  current.view,
-                  source,
-                  candidates,
-                  doc!.root.description,
-                );
-          const result = await extractionChanges(current.view, filing);
-          await apply(result.changes);
-          files = new Map((await loadDiskWiki(wiki.dir)).files);
+              : await indexExtractionPlan(context, wiki, source, candidates, doc.root.description);
+          const result = await extractionChanges(wiki, filing);
+          await wiki.apply(result.changes);
           extracted += result.knowledge.length;
           log.info(
             `  ${green("added")} ${result.knowledge.length} knowledge item(s)${

@@ -346,22 +346,22 @@ describe("discussions", () => {
 
 describe("bridge with the wiki", async () => {
   const source: Record<string, string> = {
-    ".notes/config.yml": "title: Test\nroot: wiki/\n",
+    ".notes/config.yml": "format: 3\ntitle: Test\nroot: wiki/\n",
     "wiki/index.md": "---\nid: R\ntype: category\ntitle: Root\n---\n",
-    "wiki/science/index.md": "---\nid: S\ntitle: Science\n---\n",
+    "wiki/science/index.md": "---\nid: S\ntype: category\ntitle: Science\n---\n",
     "wiki/science/moon/index.md":
       "---\nid: K\ntype: knowledge\ntitle: Black Moon\n---\n\nThe **Black Moon** is a point.\n\n## Notes\nSee the apogee.\n",
     "wiki/science/moon/card/index.md":
       "---\nid: C\ntype: flashcard\ntitle: Card\n---\n\n## Question\nWhich point?\n\n## Expected answer\nThe Black Moon\n",
     "library/book/index.md":
-      "---\nid: L\ntype: source\ntitle: Book\nauthors: [Ada]\npublished: '1843'\n---\n\nSummary.\n",
+      "---\nid: L\ntype: reference\ntitle: Book\nauthors: [Ada]\npublished_at: '1843'\n---\n\nSummary.\n",
   };
   const files = await Promise.all(
     Object.entries(source).map(async ([path, text]) => ({ path, sha: await gitBlobSha(text) })),
   );
   const readText = async (path: string): Promise<string> => source[path]!;
   const wiki = await loadWiki({ files, readText });
-  const view = { config: wiki.config, tree: wiki.tree, files: wiki.files, readText };
+  const view = wiki;
 
   it("describes each page type", async () => {
     const node = (id: string) => wiki.tree.nodes.get(id)!;

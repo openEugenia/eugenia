@@ -3,9 +3,19 @@
 ## Setup
 
 ```sh
-pnpm install
+git submodule update --init   # MooD, in mood/
+pnpm install                  # also builds MooD
 pnpm --filter @openeugenia/web exec playwright install chromium   # for the end-to-end tests
 ```
+
+## MooD
+
+Eugenia is built on [MooD](https://github.com/openEugenia/MooD), a git submodule in `mood/`. What does
+not concern knowledge, flashcards or mastery belongs there.
+
+The packages use what MooD **builds** (`mood/dist`): after a change in `mood/src`, run
+`pnpm --filter @openeugenia/mood build`. Its changes are committed and pushed in its own repository
+first; the commit of Eugenia that needs them then points to that commit (`git add mood`).
 
 ## Conventions
 
@@ -42,11 +52,19 @@ pnpm --filter @openeugenia/ai prompts
 
 A test and the CI check that the embedded module is up to date.
 
+## Storage format
+
+The files of a wiki are described in [docs/format.md](docs/format.md), and their classes in
+`packages/core/src/classes.ts`. A change that this version of Eugenia could not read in an existing
+wiki comes with a new `FORMAT` and its conversion (`packages/core/src/migration/`).
+`packages/cli/test/fixtures/` holds wikis of format 2, as earlier versions wrote and published them:
+never change these files.
+
 ## Demo wiki
 
 `examples/demo-wiki` is used by the CLI and end-to-end tests. Its sub-wiki descriptions store the
-fingerprints of their sources: after changing a page, regenerate them (`eugenia summarize
-examples/demo-wiki`) or update their `sources`, so that `eugenia validate` and the tests keep
+fingerprints of the pages they were made from: after changing a page, regenerate them (`eugenia
+summarize examples/demo-wiki`) or update their `made_from`, so that `eugenia validate` and the tests keep
 seeing them as fresh.
 
 ## Versions

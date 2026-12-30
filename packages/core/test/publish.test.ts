@@ -1,23 +1,29 @@
 import { describe, expect, it } from "vitest";
 import {
   buildPublication,
-  newSummaryDocument,
+  loadWiki,
   parsePage,
   parseSummary,
-  serializeSummary,
-  summarySources,
+  writeSummary,
   type PublishedFile,
 } from "../src/index.ts";
-import { memoryWiki, page, type Files } from "./helpers.ts";
+import {
+  applyChanges,
+  CONFIG as BASE_CONFIG,
+  discussion,
+  memoryWiki,
+  page,
+  type Files,
+} from "./helpers.ts";
 
-const CONFIG = "title: Test wiki\nroot: wiki/\nprivate_repo: alice/wiki\nmastery:\n  alpha: 0.4\n";
+const CONFIG = `${BASE_CONFIG}private_repo: alice/wiki\nmastery:\n  alpha: 0.4\n`;
 
 const knowledge = page(
   { id: "K", type: "knowledge", title: "Fact", extracted_from: "PRIV" },
   "A public **fact**.",
 ).replace(
   "extracted_from: PRIV\n",
-  "extracted_from: PRIV\nsources:\n  - ref: PUB\n    locator: p. 3\n  - ref: PRIV\n  - ref: GONE\n  - description: Article\n    url: https://example.org\n",
+  "extracted_from: PRIV\nreferences:\n  - reference: PUB\n    locator: p. 3\n  - PRIV\n  - GONE\n  - description: Article\n    url: https://example.org\n",
 );
 
 const BASE: Files = {
@@ -44,11 +50,11 @@ const BASE: Files = {
   "library/article/index.md": page(
     {
       id: "PRIV",
-      type: "source",
+      type: "reference",
       kind: "article",
       title: "Private article",
       authors: ["Jane Doe"],
-      published: "2019",
+      published_at: "2019",
       url: "https://example.org/article",
       tags: ["personal"],
       file: "article.pdf",
@@ -61,8 +67,8 @@ const BASE: Files = {
   "library/site/index.md": page(
     {
       id: "PUB",
-      type: "source",
-      kind: "web",
+      type: "reference",
+      kind: "website",
       title: "Website",
       visibility: "public",
       url: "https://example.org/site",
@@ -72,35 +78,39 @@ const BASE: Files = {
   ),
   "library/site/copy.pdf": "personal copy",
   "library/site/screenshot.png": "PNG",
-  "discussions/2026-01-01-1000-quiz.md":
-    "---\nid: Q\ntype: discussion\nkind: quiz\nvisibility: public\n---\n",
-  "discussions/2026-01-01-1100-personal.md":
-    "---\nid: D1\ntype: discussion\ntitle: Personal\nvisibility: private\n---\n",
-  "discussions/2026-01-02-1000-open.md":
-    "---\nid: D2\ntype: discussion\nkind: question\ntitle: Open\nvisibility: public\nabout: P\nscope_node: K\n---\n\n## user · 2026-01-02T10:00:00Z\nSee [secret](../wiki/secret/index.md)\n",
+  // Knowledge to extract, proposed by a model: for the user only.
+  "library/site/_knowledge.md": page({ type: "knowledge-proposals" }, "### Fact\nA fact."),
+  ...discussion("2026-01-01-1000-quiz", {
+    id: "Q",
+    type: "quiz",
+    title: "Quiz",
+    about: "R",
+    visibility: "public",
+  }),
+  ...discussion("2026-01-01-1100-personal", {
+    id: "D1",
+    title: "Personal",
+    about: "R",
+    visibility: "private",
+  }),
+  ...discussion(
+    "2026-01-02-1000-open",
+    { id: "D2", kind: "question", title: "Open", visibility: "public", about: "P", scope: "K" },
+    {
+      "1": { content: "See [secret](../../../wiki/secret/index.md)" },
+      "1/1": { fields: { author: "ai", based_on: ["P", "K"] }, content: "A fact." },
+    },
+  ),
 };
 
 async function withSummaries(files: Files): Promise<Files> {
-  const out = { ...files };
-  const wiki = await memoryWiki(out);
-  const root = wiki.tree.nodes.get("R")!;
-  out["wiki/_summary.md"] = serializeSummary(
-    newSummaryDocument({
-      id: "SP",
-      scope: "private",
-      body: "Everything, including the secret.",
-      sources: summarySources(wiki.tree, root, "private"),
-    }),
-  );
-  out["wiki/_summary.public.md"] = serializeSummary(
-    newSummaryDocument({
-      id: "SU",
-      scope: "public",
-      body: "The public part: [Science](science/index.md).",
-      sources: summarySources(wiki.tree, root, "public"),
-    }),
-  );
-  return out;
+  const wiki = await memoryWiki(files);
+  const everything = { body: "Everything, including the secret.", model: "m" };
+  const open = { body: "The public part: [Science](science/index.md).", model: "m" };
+  return applyChanges(files, [
+    ...(await writeSummary(wiki.view, "R", "private", everything)),
+    ...(await writeSummary(wiki.view, "R", "public", open)),
+  ]);
 }
 
 function content(files: PublishedFile[], path: string): string | undefined {
@@ -131,7 +141,9 @@ describe("publication", async () => {
       ".notes/config.yml",
       ".notes/index.json",
       "README.md",
-      "discussions/2026-01-02-1000-open.md",
+      "discussions/2026-01-02-1000-open/1/1/index.md",
+      "discussions/2026-01-02-1000-open/1/index.md",
+      "discussions/2026-01-02-1000-open/index.md",
       "library/article/index.md",
       "library/site/index.md",
       "library/site/screenshot.png",
@@ -163,7 +175,7 @@ describe("publication", async () => {
       published: "2019",
       url: "https://example.org/article",
     });
-    expect(doc.extra).toEqual({});
+    expect(record).not.toContain("reading:");
     expect(doc.body).toBe("");
     expect(record).not.toContain("reading notes");
     expect(record).not.toContain("article.pdf");
@@ -172,22 +184,28 @@ describe("publication", async () => {
 
   it("publishes the public description as _summary.md", () => {
     const summary = parseSummary(content(publication.files, "wiki/_summary.md")!);
-    expect(summary.fields.scope).toBe("public");
-    expect(summary.body).toBe("The public part: [Science](science/index.md).\n");
+    expect(summary.body).toBe("The public part: [Science](science/index.md).");
+    // It only names public pages.
+    expect(Object.keys(summary.sources).sort()).toEqual(["R", "S"]);
   });
 
   it("turns links to unpublished content into text, but keeps links to source records", () => {
     expect(parsePage(content(publication.files, "wiki/index.md")!).body).toBe(
-      "See [Science](science/index.md) and Secret.\n",
+      "See [Science](science/index.md) and Secret.",
     );
     const science = parsePage(content(publication.files, "wiki/science/index.md")!);
     expect(science.body).toBe(
-      "Image ![photo](photo.png), notebook and [article](../../library/article/index.md).\n",
+      "Image ![photo](photo.png), notebook and [article](../../library/article/index.md).",
     );
-    const discussion = content(publication.files, "discussions/2026-01-02-1000-open.md")!;
-    expect(discussion).toContain("See secret");
-    expect(discussion).not.toContain("about:");
-    expect(discussion).toContain("scope_node: K");
+    const folder = "discussions/2026-01-02-1000-open";
+    expect(content(publication.files, `${folder}/1/index.md`)).toContain("See secret");
+    // What was said about a private page is about the nearest public one.
+    const open = content(publication.files, `${folder}/index.md`)!;
+    expect(open).toContain("about: R\n");
+    expect(open).toContain("scope: K\n");
+    expect(content(publication.files, `${folder}/1/1/index.md`)).toMatch(
+      /based_on:(?: \[K\]|\s+- K)\n/,
+    );
   });
 
   it("keeps citations of private sources, drops unknown ones and personal files", () => {
@@ -207,61 +225,54 @@ describe("publication", async () => {
     const config = content(publication.files, ".notes/config.yml")!;
     expect(config).toContain("private_repo: alice/wiki");
     expect(config).not.toContain("mastery");
-    expect(publication.index.nodes.map((n) => n.id).sort()).toEqual([
-      "C",
-      "K",
-      "PRIV",
-      "PUB",
-      "R",
-      "S",
-    ]);
-    expect(publication.index.nodes.find((n) => n.id === "K")).toMatchObject({
-      type: "knowledge",
-      refs: ["PUB", "PRIV"],
-      sourced: true,
-      extracted_from: "PRIV",
-    });
-    expect(publication.index.nodes.find((n) => n.id === "PUB")).toMatchObject({
-      type: "source",
-      kind: "web",
-      visibility: "public",
-      parent: "virtual:library",
-    });
-    expect(publication.index.nodes.find((n) => n.id === "PRIV")).toEqual({
-      id: "PRIV",
-      path: "library/article",
-      type: "source",
-      title: "Private article",
-      visibility: "private",
-      parent: "virtual:library",
-      kind: "article",
-      authors: ["Jane Doe"],
-      url: "https://example.org/article",
-      published: "2019",
-    });
-    expect(publication.index.discussionList.map((d) => d.id)).toEqual(["D2"]);
-    expect(publication.index.nodes.find((n) => n.id === "R")!.description).toBe(
-      "The public part: Science.",
-    );
+    expect(publication.index.version).toBe(5);
     expect(publication.index.files.map((f) => f.path)).not.toContain(".notes/index.json");
     expect(publication.index.files.every((f) => /^[0-9a-f]{40}$/.test(f.sha))).toBe(true);
   });
 
-  it("does not publish the record of an unreadable private source", async () => {
+  it("gives a visitor the whole wiki in its index", async () => {
+    const { files: listed, texts } = publication.index;
+    const requested: string[] = [];
+    const visited = await loadWiki({
+      files: listed,
+      readText: async (path) => {
+        requested.push(path);
+        return texts[path]!;
+      },
+    });
+    expect(requested.every((path) => path in texts)).toBe(true);
+    expect([...visited.tree.nodes.keys()].sort()).toEqual(
+      ["C", "K", "PRIV", "PUB", "R", "S", "virtual:library"].sort(),
+    );
+    expect(visited.tree.nodes.get("K")).toMatchObject({
+      type: "knowledge",
+      refs: ["PUB", "PRIV"],
+      sourced: true,
+      extractedFrom: "PRIV",
+    });
+    expect(visited.tree.nodes.get("PRIV")).toMatchObject({
+      isPublic: false,
+      sourceKind: "article",
+    });
+    expect([...visited.discussions.values()].map((d) => d.id)).toEqual(["D2"]);
+    expect(JSON.stringify(texts)).not.toMatch(/Confidential|reading notes|including the secret/);
+  });
+
+  it("does not publish what an unreadable private source says", async () => {
     const bad = await memoryWiki({
       ...files,
       "library/article/index.md": "---\ntitle: [oops\n---\nNotes",
     });
     const result = await buildPublication(bad.view);
     expect(result.ok).toBe(true);
-    expect(result.files.some((f) => f.path === "library/article/index.md")).toBe(false);
-    expect(result.problems.some((p) => p.code === "unreadable-source-record")).toBe(true);
+    const record = content(result.files, "library/article/index.md") ?? "";
+    expect(record).not.toContain("Notes");
+    expect(record).not.toContain("oops");
   });
 
   it("refuses a public description generated from a private node", async () => {
-    const leaked = parseSummary(files["wiki/_summary.public.md"]!);
-    leaked.fields.sources.P = "abcdef0";
-    const bad = await memoryWiki({ ...files, "wiki/_summary.public.md": serializeSummary(leaked) });
+    const leaked = files["wiki/_summary.public.md"]!.replace(/^( +)R: /m, "$1P: abcdef0\n$1R: ");
+    const bad = await memoryWiki({ ...files, "wiki/_summary.public.md": leaked });
     const result = await buildPublication(bad.view);
     expect(result.ok).toBe(false);
     expect(result.problems.find((p) => p.level === "error")?.code).toBe("summary-leak");

@@ -4,10 +4,10 @@
  * subsections, and the sections before and after it.
  */
 import { ChevronLeft, ChevronRight, ListTree, MessageSquare } from "lucide-react";
-import { indexAncestry, indexKnowledge, sectionVector } from "@openeugenia/core";
+import { indexAncestry, indexKnowledge, elementVector } from "@openeugenia/core";
 import { EmbeddingPanel } from "../components/EmbeddingPanel.tsx";
 import { useWiki } from "../store/wiki.ts";
-import { Breadcrumb, ErrorBox, Loading, VisibilityBadge } from "../components/common.tsx";
+import { Breadcrumb, ErrorBox, VisibilityBadge } from "../components/common.tsx";
 import {
   IndexCards,
   IndexingProgress,
@@ -24,7 +24,7 @@ export function SectionView({ sourceId, sectionKey }: { sourceId: string; sectio
   const owner = useIsOwner();
   const editable = useCanEdit();
   const source = derived.tree.nodes.get(sourceId);
-  const { index, loading, error } = useSourceIndex(source);
+  const { index, error } = useSourceIndex(source);
 
   if (!source || source.type !== "source") {
     return (
@@ -33,7 +33,6 @@ export function SectionView({ sourceId, sectionKey }: { sourceId: string; sectio
       </div>
     );
   }
-  if (loading && !index) return <Loading message="Loading the index…" />;
   const chain = index ? indexAncestry(index.root, sectionKey) : [];
   const node = chain.at(-1);
   if (!index || !node || chain.length < 2) {
@@ -109,7 +108,7 @@ export function SectionView({ sourceId, sectionKey }: { sourceId: string; sectio
 
       <EmbeddingPanel
         name={`${source.title} ${node.name}`}
-        load={() => sectionVector(useWiki.getState().workspace!, source, node.key)}
+        load={() => elementVector(useWiki.getState().workspace!, node.id)}
       />
 
       {(previous || next) && (

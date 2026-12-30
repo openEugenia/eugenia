@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  parseEmbedding,
-  parseSectionEmbeddings,
   readSourceIndex,
+  replayMastery,
   parseSummary,
   summaryStates,
+  sourceIndexState,
   type SummaryScope,
 } from "@openeugenia/core";
 import type { AIProvider, GenerateRequest, JsonRequest } from "@openeugenia/ai";
@@ -66,7 +66,7 @@ describe("eugenia init", () => {
     expect(files).toContain(".notes/config.yml");
     expect(files).toContain(".github/workflows/eugenia-publish.yml");
     expect(files).toContain("wiki/religion-and-beliefs/index.md");
-    expect(files.filter((f) => f.endsWith("index.md")).length).toBe(16);
+    expect(files.filter((f) => f.endsWith("index.md")).length).toBe(17);
     expect(await main(["validate", dir], log)).toBe(0);
     await expect(main(["init", dir], log)).rejects.toBeInstanceOf(CliError);
   });
@@ -74,7 +74,85 @@ describe("eugenia init", () => {
   it("can create a wiki without categories", async () => {
     const dir = await temp("eugenia-init-");
     expect(await main(["init", dir, "--no-categories"], logger().log)).toBe(0);
-    expect((await listFiles(dir)).filter((f) => f.endsWith("index.md"))).toEqual(["wiki/index.md"]);
+    expect((await listFiles(dir)).filter((f) => f.endsWith("index.md"))).toEqual([
+      "library/index.md",
+      "wiki/index.md",
+    ]);
+  });
+});
+
+/** The reviewed flashcards: how many times, and their mastery on 2026-12-01. */
+const REVIEWED = [
+  ["01M6BC89W0J04TZ0V9ZXT186H6", 1, "0.315855"],
+  ["01M6BFP5G0AG007JPRV097SDAH", 1, "0.665855"],
+];
+
+describe("eugenia migrate", () => {
+  /** The demo wiki as the version before MooD wrote it. */
+  const OLD = join(import.meta.dirname, "fixtures", "format-2");
+  const git = (dir: string, ...args: string[]): string =>
+    execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.org", ...args], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+  const oldCopy = async (): Promise<string> => {
+    const dir = await temp("eugenia-old-");
+    await cp(OLD, dir, { recursive: true });
+    return dir;
+  };
+
+  it("converts a wiki that git can give back, without losing anything", async () => {
+    const dir = await oldCopy();
+    await expect(main(["validate", dir], logger().log)).rejects.toThrow(/eugenia migrate/);
+    await expect(main(["migrate", dir], logger().log)).rejects.toThrow(/not in a git repository/);
+    git(dir, "init", "-q");
+    await expect(main(["migrate", dir], logger().log)).rejects.toThrow(/not committed/);
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "--no-gpg-sign", "-m", "Before");
+    const dry = logger();
+    expect(await main(["migrate", dir, "--dry-run"], dry.log)).toBe(0);
+    expect(git(dir, "status", "--porcelain")).toBe("");
+    expect(dry.lines.join("\n")).toContain("write  wiki/religion-and-beliefs/lilith/index.md");
+
+    expect(await main(["migrate", dir], logger().log)).toBe(0);
+    const { log, lines } = logger();
+    expect(await main(["validate", dir], log)).toBe(0);
+    expect(lines).toEqual([
+      "6 knowledge item(s), 1 of which need a source, 7 flashcard(s), 6 category(ies), 4 source(s), 4 discussion(s); 16 public page(s).",
+      "No problem found.",
+    ]);
+    // It is the demo wiki, which was converted the same way.
+    const files = await listFiles(dir);
+    expect(files.filter((f) => f !== "README.md")).toEqual(
+      (await listFiles(DEMO)).filter((f) => f !== "README.md"),
+    );
+
+    const again = logger();
+    expect(await main(["migrate", dir], again.log)).toBe(0);
+    expect(again.lines.join()).toContain("Nothing to convert");
+  });
+
+  it("keeps what was computed: reviews, descriptions and indexes", async () => {
+    const dir = await oldCopy();
+    expect(await main(["migrate", dir, "--force"], logger().log)).toBe(0);
+    const wiki = await loadDiskWiki(dir);
+    const day = Math.floor(Date.parse("2026-12-01T00:00:00Z") / 86_400_000);
+    const cards = [...wiki.tree.nodes.values()]
+      .filter((n) => n.type === "flashcard")
+      .map(({ id, created }) => ({ id, ...(created ? { created } : {}) }));
+    const mastery = replayMastery(cards, wiki.quizEvents, wiki.config.mastery, day);
+    const reviewed = [...mastery].filter(([, state]) => state.evaluations > 0);
+    // Computed by the version before the conversion, from the same wiki.
+    expect(
+      reviewed.map(([id, state]) => [id, state.evaluations, state.mastery.toFixed(6)]).sort(),
+    ).toEqual(REVIEWED);
+    for (const scope of ["private", "public"] as SummaryScope[]) {
+      const states = [...(await summaryStates(wiki, scope)).values()];
+      expect(states.filter((s) => s === "stale" || s === "missing")).toEqual([]);
+    }
+    const sources = [...wiki.tree.nodes.values()].filter((n) => n.type === "source");
+    for (const source of sources)
+      expect((await sourceIndexState(wiki, source)).status).toBe("current");
   });
 });
 
@@ -122,7 +200,7 @@ describe("eugenia publish", () => {
     expect(files.some((f) => f.startsWith("discussions/"))).toBe(false);
     expect(files.some((f) => f.endsWith("_summary.public.md"))).toBe(false);
     const root = await readFile(join(out, "wiki/_summary.md"), "utf8");
-    expect(parseSummary(root).fields.scope).toBe("public");
+    expect(root).toBe(await readFile(join(DEMO, "wiki/_summary.public.md"), "utf8"));
     const all = (await Promise.all(files.map((f) => readFile(join(out, f), "utf8")))).join("\n");
     expect(all).not.toContain("51 Pegasi");
     expect(all).not.toContain("I think, therefore I am");
@@ -137,7 +215,7 @@ describe("eugenia publish", () => {
     expect(record).not.toContain("article.pdf");
     // The public knowledge still cites it.
     const lilith = await readFile(join(out, "wiki/religion-and-beliefs/lilith/index.md"), "utf8");
-    expect(lilith).toContain("ref: 01M6BK4140P9T3R69AH4Y8K1PA");
+    expect(lilith).toContain("references: [01M6BK4140P9T3R69AH4Y8K1PA, ");
   });
 
   it("pushes a single commit and rewrites the history of the public repository", async () => {
@@ -166,12 +244,12 @@ describe("eugenia publish", () => {
     const text = await readFile(path, "utf8");
     await writeFile(
       path,
-      text.replace("sources:\n", "sources:\n  01M6BK4140P9T3R69AH4Y8K1PA: 1234abc\n"),
+      text.replace("made_from:\n", "made_from:\n  01M6BK4140P9T3R69AH4Y8K1PA: 1234abc\n"),
     );
     const out = join(await temp("eugenia-out-"), "public");
     const { log, lines } = logger();
     expect(await main(["publish", dir, "--out", out], log)).toBe(1);
-    expect(lines.join("\n")).toContain('private node "Article on Lilith"');
+    expect(lines.join("\n")).toContain('private page "Article on Lilith"');
     expect(await readdir(out).catch(() => [])).toEqual([]);
   });
 
@@ -213,9 +291,7 @@ describe("eugenia summarize", () => {
       ].map(async (p) => parseSummary(await readFile(join(dir, p), "utf8"))),
     );
     expect(
-      written.every(
-        (d) => d.body.startsWith("Generated description") && d.fields.model === "test-model",
-      ),
+      written.every((d) => d.body.startsWith("Generated description") && d.model === "test-model"),
     ).toBe(true);
     expect(
       parseSummary(await readFile(join(dir, "wiki/religion-and-beliefs/_summary.md"), "utf8")).body,
@@ -225,10 +301,8 @@ describe("eugenia summarize", () => {
 
     const wiki = await loadDiskWiki(dir);
     for (const scope of ["private", "public"] as SummaryScope[]) {
-      const states = summaryStates(wiki.tree, scope, wiki.summaries);
-      expect(
-        [...states.values()].filter((s) => s.status === "stale" || s.status === "missing"),
-      ).toEqual([]);
+      const states = await summaryStates(wiki, scope);
+      expect([...states.values()].filter((s) => s === "stale" || s === "missing")).toEqual([]);
     }
   });
 
@@ -283,16 +357,14 @@ describe("eugenia embed", () => {
     const provider = new EmbeddingProvider();
     expect(await run(dir, provider)).toBe(0);
     // Categories, knowledge and sources; not flashcards (they repeat their knowledge item).
-    const pages = [...(await loadDiskWiki(dir)).tree.nodes.values()].filter(
-      (n) => !n.virtual && n.type !== "flashcard",
+    const { tree } = await loadDiskWiki(dir);
+    const pages = [...tree.nodes.values()].filter((n) => !n.virtual && n.type !== "flashcard");
+    expect(pages.filter((n) => !n.embedding)).toEqual([]);
+    const lilith = await readFile(
+      join(dir, "wiki/religion-and-beliefs/lilith/_embedding.json"),
+      "utf8",
     );
-    const embeddings = (await listFiles(dir)).filter((p) => p.endsWith("/_embedding.json"));
-    expect(embeddings).toHaveLength(pages.length);
-    expect(embeddings.some((p) => p.startsWith("library/"))).toBe(true);
-    const lilith = parseEmbedding(
-      await readFile(join(dir, "wiki/religion-and-beliefs/lilith/_embedding.json"), "utf8"),
-    );
-    expect(lilith.model).toBe("test-model");
+    expect(JSON.parse(lilith)).toMatchObject({ model: "test-model" });
     expect(provider.batches.flat().find((t) => t.startsWith("Lilith\n"))).toContain("female demon");
 
     expect(await run(dir, provider)).toBe(0);
@@ -418,19 +490,17 @@ describe("eugenia index", () => {
       "Wikipedia: Black Moon Lilith",
       "Wikipedia: Lilith",
     ]);
-    // One Markdown page per node, like the wiki.
+    // One node per section, and the knowledge it proposes.
     expect(
       (await listFiles(dir)).filter((f) => f.startsWith("library/wikipedia-lilith/_index/")),
     ).toEqual([
+      "library/wikipedia-lilith/_index/first-idea/_knowledge.md",
       "library/wikipedia-lilith/_index/first-idea/index.md",
       "library/wikipedia-lilith/_index/index.md",
       "library/wikipedia-lilith/_index/second-idea/index.md",
     ]);
     const wiki = await loadDiskWiki(dir);
-    const tree = await readSourceIndex(
-      wiki.view,
-      wiki.tree.nodes.get("01M6DKS4209DK53G50GBPV3WD6")!,
-    );
+    const tree = readSourceIndex(wiki, wiki.tree.nodes.get("01M6DKS4209DK53G50GBPV3WD6")!);
     expect(tree).toMatchObject({ model: "test-model", root: { name: "Wikipedia: Lilith" } });
     expect(tree!.root.children).toHaveLength(2);
     expect(tree!.root.children[0]!.knowledge[0]!.statement).toBe(
@@ -508,13 +578,15 @@ describe("eugenia index", () => {
         logger().log,
       ),
     ).toBe(0);
-    const sections = parseSectionEmbeddings(
-      await readFile(join(dir, "library/wikipedia-lilith/_index/_embeddings.json"), "utf8"),
-    );
-    expect([...sections.items.keys()]).toEqual(["first-idea", "second-idea"]);
-    const files = await listFiles(dir);
-    // Discussions are embedded too, except the quiz.
-    expect(files.filter((f) => f.startsWith("discussions/_embeddings/"))).toHaveLength(3);
+    const embedded = (await listFiles(dir)).filter((f) => f.endsWith("/_embedding.json"));
+    expect(embedded.filter((f) => f.startsWith("library/wikipedia-lilith/_index/"))).toEqual([
+      "library/wikipedia-lilith/_index/first-idea/_embedding.json",
+      "library/wikipedia-lilith/_index/second-idea/_embedding.json",
+    ]);
+    // The discussions and their messages are embedded too, except the quiz.
+    const discussed = embedded.filter((f) => f.startsWith("discussions/"));
+    expect(new Set(discussed.map((f) => f.split("/")[1])).size).toBe(3);
+    expect(discussed.some((f) => f.includes("quiz"))).toBe(false);
 
     const out = await temp("eugenia-public-");
     expect(await main(["publish", dir, "--out", out], logger().log)).toBe(0);
@@ -522,7 +594,7 @@ describe("eugenia index", () => {
     expect(published).toContain("library/wikipedia-lilith/_index/index.md");
     expect(published).toContain("library/wikipedia-lilith/_index/first-idea/index.md");
     expect(published).not.toContain("library/article-on-lilith/_index/index.md");
-    expect(published.filter((p) => p.includes("embedding"))).toEqual([]);
+    expect(published.filter((p) => /_embedding|_knowledge/.test(p))).toEqual([]);
     // A public source is published with its category only if the category is public.
     const descartes = await readFile(join(out, "library/discourse-on-the-method/index.md"), "utf8");
     expect(descartes).not.toContain("category:");

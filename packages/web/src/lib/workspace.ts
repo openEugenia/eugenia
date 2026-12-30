@@ -1,28 +1,22 @@
 /**
  * Working copy of a wiki in the browser: remote snapshot, pending changes, content caches
- * (memory and IndexedDB, addressed by SHA) and derived state (tree, descriptions, mastery).
+ * (memory and IndexedDB, addressed by SHA), the MooD repository its files make, and derived state
+ * (tree, descriptions, mastery).
  */
 import {
   basename,
   buildHierarchy,
-  buildTree,
   CONFIG_PATH,
   dirname,
-  assembleDiscussion,
-  discussionMetaOf,
   discussionNodes,
-  filesToLoad,
-  isContentPath,
-  isDiscussionPath,
+  migrateWiki,
+  needsMigration,
   nodeForPath,
-  pageIndexPaths,
-  pageMeta,
+  openRepository,
   parseConfig,
-  parseSummary,
   PROMPTS_DIR,
-  quizEvents,
-  threadOf,
-  type ThreadMessage,
+  readContents,
+  refreshed,
   replayMastery,
   spaceOf,
   spaceRootPath,
@@ -30,17 +24,19 @@ import {
   type CardState,
   type DiscussionMeta,
   type Hierarchy,
-  type PageMeta,
+  type Migration,
   type QuizEvent,
   type RepoFile,
   type SummaryDocument,
-  type SummaryState,
+  type SummaryStatus,
+  type ThreadMessage,
   type WikiConfig,
   type WikiTree,
   type WikiView,
 } from "@openeugenia/core";
+import type { Repository } from "@openeugenia/mood";
 import { isPromptName, type PromptOverrides } from "@openeugenia/ai/prompts";
-import type { Backend } from "./backend.ts";
+import { textFiles, type Backend } from "./backend.ts";
 import { getBlobs, putBlobs, type Snapshot } from "./db.ts";
 import { workingFiles, type PendingState } from "./pending.ts";
 
@@ -62,10 +58,7 @@ export interface Derived {
   discussionsByNode: Map<string, DiscussionEntry[]>;
   /** Discussion by identifier (knowledge extracted from a discussion). */
   discussionById: Map<string, DiscussionEntry>;
-  /**
-   * The messages of each discussion (not of the quizzes), by its path, as a tree: a
-   * conversation (one file per message), or a discussion of the earlier format (a chain).
-   */
+  /** The messages of each discussion (not of the quizzes), by its path, as a tree. */
   threads: Map<string, ThreadMessage[]>;
   /**
    * Common hierarchy: sources filed in the categories of the wiki, discussions placed under the
@@ -76,7 +69,7 @@ export interface Derived {
   knowledgeBySource: Map<string, string[]>;
   quizEvents: QuizEvent[];
   mastery: Map<string, CardState>;
-  summaryStates: { private: Map<string, SummaryState>; public: Map<string, SummaryState> };
+  summaryStates: { private: Map<string, SummaryStatus>; public: Map<string, SummaryStatus> };
   /** Nodes with unsynchronized changes. */
   pendingNodes: Set<string>;
   prompts: PromptOverrides;
@@ -88,13 +81,9 @@ const textDecoder = new TextDecoder();
 
 export class Workspace implements WikiView {
   private texts = new Map<string, string>();
-  private metaCache = new Map<string, PageMeta>();
-  private summaryCache = new Map<string, SummaryDocument>();
-  private discussionCache = new Map<
-    string,
-    { meta: DiscussionMeta; events: QuizEvent[]; thread: ThreadMessage[] }
-  >();
   private filesCache: Map<string, RepoFile> | null = null;
+  /** The nodes of the files, and the folder of its discussions. */
+  private opened: { repository: Repository; discussions: string } | null = null;
   derived: Derived | null = null;
 
   constructor(
@@ -103,7 +92,18 @@ export class Workspace implements WikiView {
     public pending: PendingState,
     readonly backend: Backend,
     private readonly persist = true,
-  ) {}
+  ) {
+    this.keepTexts(snapshot);
+  }
+
+  /** The texts that come with the list of the files (public wiki). */
+  private keepTexts({ files, texts }: Snapshot): void {
+    if (!texts) return;
+    for (const { path, sha } of files) {
+      const text = texts[path];
+      if (text !== undefined) this.texts.set(sha, text);
+    }
+  }
 
   get mode(): "owner" | "anonymous" {
     return this.snapshot.mode;
@@ -114,6 +114,7 @@ export class Workspace implements WikiView {
     this.snapshot = snapshot;
     this.pending = pending;
     this.filesCache = null;
+    this.keepTexts(snapshot);
   }
 
   get files(): Map<string, RepoFile> {
@@ -128,6 +129,11 @@ export class Workspace implements WikiView {
   get tree(): WikiTree {
     if (!this.derived) throw new Error("Wiki not loaded.");
     return this.derived.tree;
+  }
+
+  get repository(): Repository {
+    if (!this.opened) throw new Error("Wiki not loaded.");
+    return this.opened.repository;
   }
 
   /** Content known without network (in memory), or `undefined`. */
@@ -172,21 +178,21 @@ export class Workspace implements WikiView {
       }
     }
     if (missing.size === 0) return;
-    const fetched = await this.backend.readBlobs([...missing.values()]);
+    const fetched = await this.backend.readBlobs([...missing.values()].map((f) => this.stored(f)));
     for (const [sha, content] of fetched) this.texts.set(sha, content);
     if (this.persist) await putBlobs(this.key, fetched).catch(() => undefined);
   }
 
-  /**
-   * Loads all the Markdown files of the wiki in one batch (before a rename, a move or a
-   * deletion, which rewrite the links of all files).
-   */
-  async prefetchMarkdown(): Promise<void> {
-    const config = this.config;
-    const files = [...this.files.values()].filter(
-      (f) => f.path.endsWith(".md") && isContentPath(config, f.path),
-    );
-    await this.prefetch(files);
+  /** The file as it is in the repository read: a converted wiki may show it elsewhere. */
+  private stored(file: RepoFile): RepoFile {
+    const path = this.snapshot.origins?.[file.path];
+    return path === undefined ? file : { ...file, path };
+  }
+
+  /** Address of a file that the browser can load by itself (public wiki). */
+  directUrl(path: string): string | undefined {
+    if (this.pending.changes[path]) return undefined;
+    return this.backend.directUrl?.(this.snapshot.origins?.[path] ?? path);
   }
 
   /** Remembers known contents (after a commit, for example). */
@@ -209,99 +215,48 @@ export class Workspace implements WikiView {
     if (change?.kind === "write" && change.content !== undefined) return new Blob([change.content]);
     const file = this.files.get(path);
     if (!file) throw new Error(`File not found: ${path}`);
-    return this.backend.readBinary(file);
+    return this.backend.readBinary(this.stored(file));
+  }
+
+  private async readConfig(): Promise<string | undefined> {
+    return this.files.has(CONFIG_PATH) ? this.readText(CONFIG_PATH) : undefined;
+  }
+
+  /** The conversion of a wiki written by an earlier version, or `null` if it needs none. */
+  async conversion(): Promise<Migration | null> {
+    const { files } = this;
+    if (!needsMigration(await this.readConfig(), files.keys())) return null;
+    await this.prefetch(textFiles(files.values()));
+    return migrateWiki({ files: files.values(), readText: (path) => this.readText(path) });
   }
 
   /** Recomputes the derived state from the working view. */
   async derive(): Promise<Derived> {
-    const files = this.files;
-    const configFile = files.get(CONFIG_PATH);
-    if (configFile) await this.prefetch([configFile]);
-    const { config, problems } = parseConfig(configFile ? await this.readText(CONFIG_PATH) : null);
+    const { config, problems } = parseConfig(await this.readConfig());
     const owner = this.mode === "owner";
-    const metasFromIndex = this.snapshot.metas;
-    const discussionsFromIndex = this.snapshot.discussions;
-
-    // Contents needed: pages and discussions (except with the anonymous index), descriptions
-    // (owner), prompts.
-    const toLoad = new Set<string>();
-    const indexPaths = pageIndexPaths(config, files.keys());
-    if (owner) for (const path of filesToLoad(config, files.keys())) toLoad.add(path);
-    else {
-      for (const path of indexPaths)
-        if (!metasFromIndex?.[path] || this.pending.changes[path]) toLoad.add(path);
-      for (const path of files.keys())
-        if (isDiscussionPath(config, path) && !discussionsFromIndex?.[path]) toLoad.add(path);
+    await this.prefetch(
+      [...this.files.values()].filter(
+        (f) => f.path.endsWith(".md") || dirname(f.path) === PROMPTS_DIR,
+      ),
+    );
+    if (this.opened?.discussions !== config.discussions) {
+      const repository = await openRepository(this, config);
+      this.opened = { repository, discussions: config.discussions };
     }
-    for (const path of files.keys()) if (dirname(path) === PROMPTS_DIR) toLoad.add(path);
-    await this.prefetch([...toLoad].map((p) => files.get(p)!).filter(Boolean));
-
-    const metas = new Map<string, PageMeta>();
-    for (const path of indexPaths) {
-      const file = files.get(path)!;
-      const fromIndex = !this.pending.changes[path] ? metasFromIndex?.[path] : undefined;
-      if (fromIndex) {
-        metas.set(path, fromIndex);
-        continue;
-      }
-      let meta = this.metaCache.get(file.sha);
-      if (!meta) {
-        const text = this.peekText(path);
-        if (text === undefined) continue;
-        meta = pageMeta(text);
-        this.metaCache.set(file.sha, meta);
-      }
-      metas.set(path, meta);
-    }
-    const tree = buildTree({ config, files: files.values(), metas });
-
-    const summaries = new Map<string, SummaryDocument>();
-    for (const node of tree.nodes.values()) {
-      for (const file of [node.summaries.private, node.summaries.public]) {
-        if (!file) continue;
-        let doc = this.summaryCache.get(file.sha);
-        if (!doc) {
-          const text = this.peekText(file.path);
-          if (text === undefined) continue;
-          doc = parseSummary(text);
-          this.summaryCache.set(file.sha, doc);
-        }
-        summaries.set(file.path, doc);
-      }
-    }
-
-    // Discussions: metadata (list, attachment to pages) and quiz evaluations.
-    const events: QuizEvent[] = [];
-    const discussions: DiscussionEntry[] = [];
-    const threads = new Map<string, ThreadMessage[]>();
-    for (const file of tree.discussions) {
-      const fromIndex = !this.pending.changes[file.path]
-        ? discussionsFromIndex?.[file.path]
-        : undefined;
-      if (fromIndex) {
-        discussions.push({ path: file.path, meta: fromIndex });
-        continue;
-      }
-      // A conversation: its index and its message files.
-      const parts = tree.messages.get(file.path) ?? [];
-      const key = [file.sha, ...parts.map((p) => p.sha)].join(":");
-      let parsed = this.discussionCache.get(key);
-      if (!parsed) {
-        const text = this.peekText(file.path);
-        const texts = parts.map((p) => this.peekText(p.path));
-        if (text === undefined || texts.some((t) => t === undefined)) continue;
-        const doc = assembleDiscussion(text, texts as string[]);
-        parsed = {
-          meta: discussionMetaOf(doc),
-          events: quizEvents(doc),
-          thread: doc.fields.kind === "quiz" ? [] : threadOf(doc),
-        };
-        this.discussionCache.set(key, parsed);
-      }
-      discussions.push({ path: file.path, meta: parsed.meta });
-      if (parsed.thread.length > 0) threads.set(file.path, parsed.thread);
-      for (const event of parsed.events) events.push({ ...event, source: file.path });
-    }
+    const { repository } = this.opened;
+    // Nothing else reads or changes the repository in the meantime.
+    const { files, contents, states } = await refreshed(repository, async () => {
+      const { files } = this;
+      const contents = readContents(repository, config, files);
+      const view = { tree: contents.tree, repository };
+      const states = {
+        private: owner ? await summaryStates(view, "private") : new Map<string, SummaryStatus>(),
+        public: await summaryStates(view, "public"),
+      };
+      return { files, contents, states };
+    });
+    const { tree, summaries, threads, quizEvents } = contents;
+    const discussions = [...contents.discussions].map(([path, meta]) => ({ path, meta }));
     const discussionsByNode = new Map<string, DiscussionEntry[]>();
     const discussionById = new Map<string, DiscussionEntry>();
     for (const entry of discussions) {
@@ -323,7 +278,7 @@ export class Workspace implements WikiView {
     const cards = [...tree.nodes.values()]
       .filter((n) => n.type === "flashcard")
       .map((n) => (n.created ? { id: n.id, created: n.created } : { id: n.id }));
-    const mastery = replayMastery(cards, events, config.mastery);
+    const mastery = replayMastery(cards, quizEvents, config.mastery);
 
     const pendingNodes = new Set<string>();
     for (const path of Object.keys(this.pending.changes)) {
@@ -362,15 +317,12 @@ export class Workspace implements WikiView {
       threads,
       hierarchy: buildHierarchy(tree, discussions),
       knowledgeBySource,
-      quizEvents: events,
+      quizEvents,
       mastery,
-      summaryStates: {
-        private: owner ? summaryStates(tree, "private", summaries) : new Map(),
-        public: summaryStates(tree, "public", summaries),
-      },
+      summaryStates: states,
       pendingNodes,
       prompts,
-      empty: !configFile && indexPaths.length === 0,
+      empty: !files.has(CONFIG_PATH) && [...tree.nodes.values()].every((n) => n.virtual),
     };
     return this.derived;
   }

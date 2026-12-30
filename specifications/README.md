@@ -55,21 +55,21 @@ The functional definitions come from `functional_doc/`. This table states how th
 | **Sub-wiki description** | A text that summarizes what a sub-wiki contains. | Node of type `summary` attached to the parent. |
 | **Personal wiki** | The navigation interface of the knowledge tree. | The app itself. |
 | **Knowledge base** | All the atomic knowledge and its mastery state. | All the `knowledge` and `flashcard` of the repository + quiz history. |
-| **Source** | Origin of a knowledge item (publication, website…) ([§1](functional_doc/1_knowledge_extraction.qmd)). | Node of type `source` of the **library**, cited by knowledge (`sources[].ref`). |
+| **Source** | Origin of a knowledge item (publication, website…) ([§1](functional_doc/1_knowledge_extraction.qmd)). | Node of type `reference` of the **library**, cited by knowledge (`references`). |
 | **Bibliographic record** | The descriptive fields of a source (title, kind, authors, date, URL), as opposed to its content. | The only part of a private source that is published (§6.2). |
 | **Library** | All the user's sources, separate from the wiki. | `library/` folder, flat list. |
-| **Discussions** | All the exchanges with Eugenia: free discussions, questions, quizzes, quick notes. | `discussions/` folder, one file per discussion (§5.6). |
+| **Discussions** | All the exchanges with Eugenia: free discussions, questions, quizzes, quick notes. | `discussions/` folder, one folder per discussion, its messages in it (§5.6). |
 | **Quick note** | An idea or a fact noted on the fly, which Eugenia answers with candidate knowledge and source leads. | `discussion` node of kind `note`. |
 | **Mastery** | Value in [0, 1] of the mastery of a flashcard, 0.5 by default ([§3](functional_doc/3_reinforcement.qmd)); the mastery of a knowledge item or a category is the average of its flashcards. | Computed from the quiz history (§8.3). |
 | **Decay** | Daily factor by which mastery decreases. | Computed from the quiz history (§8.3). |
-| **Quiz** | A conversation in which Eugenia questions the user on a category. | `discussion` node of kind `quiz`. |
+| **Quiz** | A conversation in which Eugenia questions the user on a category. | Node of type `quiz` (§5.6). |
 | **Private repository** | Private git repository holding the **whole** wiki. Source of truth, the only one edited. | — |
 | **Public repository** | Public git repository generated from the public nodes only. Never edited by hand. | — |
 | **Branch of the tree** | A node and all its descendants (not to be confused with a git branch). | — |
 | **Stale** | A summary at least one of whose sources changed since it was generated. | — |
 | **Common hierarchy** | The single tree formed by the wiki, the library and the discussions: each source is filed in a category, each discussion is placed under the page it was started from. | Computed from identifiers (§5.10). |
 | **Source index** | A tree of concepts that describes the whole content of a source, with the knowledge worth extracting, generated once by a model and read at low cost. | `_index/` folder of the source, one `index.md` per node (§8.6). |
-| **Section** | A node of the index of a source, below its root. | `<source id>#<path>`, e.g. `01JD3S…#origins/lilitu`. |
+| **Section** | A node of the index of a source, below its root. | Node of type `section`. |
 
 ## 4. General architecture
 
@@ -100,9 +100,10 @@ The functional definitions come from `functional_doc/`. This table states how th
 
 | Package | Role |
 |---|---|
-| `packages/core` | TypeScript library without browser dependency: node parsing, frontmatter, tree building, folder naming, link rewriting, visibility rules, public filtering, stale summary detection, **mastery algorithm** (§8.3). Reused by the web app and the CLI. |
+| `mood` | [MooD](https://github.com/openEugenia/MooD), the library Eugenia is built on (git submodule): Markdown files as typed nodes, tree, identifiers, folder naming, link rewriting, validation, descriptions, discussions, indexes of references, embeddings. |
+| `packages/core` | TypeScript library without browser dependency, on top of MooD: the **classes** of a wiki, its two visibilities, public filtering, conversion of the earlier formats, **mastery algorithm** (§8.3). Reused by the web app and the CLI. |
 | `packages/web` | React app (SPA + PWA) deployed on GitHub Pages by the openEugenia account. |
-| `packages/cli` | Command-line tool / GitHub Action: format validation, publication to the public repository, batch summary generation, initialization of a new wiki. |
+| `packages/cli` | Command-line tool / GitHub Action: format validation, conversion of a wiki of an earlier version, publication to the public repository, batch summary generation, initialization of a new wiki. |
 | `packages/ai` | AI provider abstraction and Eugenia's prompts (extraction, categorization, summary, answer evaluation, discussion). |
 
 ### 4.2 Stack
@@ -125,9 +126,11 @@ The repository has **three spaces**, each in its own folder (§5.9):
 
 - the **wiki** (`wiki/`): a tree of categories holding atomic knowledge, itself extended **only** by its flashcards;
 - the **library** (`library/`): the sources the knowledge comes from, as a flat list;
-- the **discussions** (`discussions/`): all the exchanges with Eugenia (discussions, questions, quizzes, quick notes), one file per exchange.
+- the **discussions** (`discussions/`): all the exchanges with Eugenia (discussions, questions, quizzes, quick notes), one folder per exchange.
 
-**Every page** (`category`, `knowledge`, `flashcard`, `source`) **is a folder containing an `index.md`**, whether it has children or not. Child pages are subfolders. Files attached to a page without being pages themselves (descriptions, embeddings) start with `_`, in the page's folder:
+A wiki is a **MooD repository**: the complete format is in [`docs/format.md`](../docs/format.md).
+
+**Every node** (`category`, `knowledge`, `flashcard`, `reference`, `discussion`, `message`…) **is a folder containing an `index.md`**, whether it has children or not. Its children are in subfolders. What is derived from a node (descriptions, index, embeddings) is in files that start with `_`, in its folder:
 
 ```
 wiki/
@@ -146,17 +149,23 @@ wiki/
     └── astronomy/
         └── ...
 library/
+├── index.md                              # the library (type: library)
 └── article-on-lilith/
-    ├── index.md                          # source (type: source), filed in a category
+    ├── index.md                          # source (type: reference), filed in a category
     ├── article.pdf                       # personal file of the source
     └── _index/                           # index of the source: knowledge tree (§8.6)
-        ├── index.md                      # root: summary of the source, knowledge to extract
-        ├── origins/index.md              # a section (subsections in subfolders)
-        └── _embeddings.json              # embeddings of its sections (never published)
+        ├── index.md                      # summary of the source
+        └── origins/                      # a section (subsections in subfolders)
+            ├── index.md
+            └── _knowledge.md             # knowledge to extract from it
 discussions/
-├── 2026-11-12-1800-lilith-and-the-black-moon.md   # free discussion
-├── 2026-11-14-0830-51-pegasi-b.md                  # quick note (kind: note)
-└── 2026-11-17-1030-quiz-religion-and-beliefs.md   # quiz (kind: quiz)
+├── 2026-11-12-1800-lilith-and-the-black-moon/     # free discussion
+│   ├── index.md
+│   └── 1/                                # its first message, which contains its answers
+│       ├── index.md
+│       └── 1/index.md
+├── 2026-11-14-0830-51-pegasi-b/          # quick note (kind: note)
+└── 2026-11-17-1030-quiz-religion-and-beliefs/     # quiz (type: quiz)
 ```
 
 - Structure of the wiki: a **category** contains categories and knowledge items; a **knowledge item** only contains **flashcards**; a flashcard has no child. The library is **flat**. `validate` reports misplaced pages, and the interface refuses to move them elsewhere.
@@ -165,7 +174,7 @@ discussions/
 - **No limit** on the depth or width of categories.
 - The three spaces form a **common hierarchy** (§5.10): the folders do not mirror it, the identifiers do.
 - Attached files (PDFs, images, audio) are stored in the folder of the node concerned.
-- The v1 format (everything under `wiki/`, free notes, discussions in `_discussions/` and `_quizzes/`) is not migrated automatically; `validate` reports its files.
+- A wiki in format 2, the one before MooD, is converted once: by its owner in the app, or with `eugenia migrate`. A public wiki published from it is converted in memory when it is read.
 
 ### 5.2 Folder naming
 
@@ -181,11 +190,11 @@ The folder name is derived from the title, without the user seeing it:
 ```yaml
 ---
 id: 01JD3K8Z9X...          # stable ULID, generated on creation
-type: category             # category | knowledge | flashcard | source | summary | discussion
+type: category             # category | knowledge | flashcard | reference | discussion | quiz…
 title: Religion and beliefs
 visibility: private        # public | private (inherited from the parent if absent)
-created: 2026-11-17T10:30:00Z
-updated: 2026-11-17T11:00:00Z
+created_at: 2026-11-17T10:30:00Z
+modified_at: 2026-11-17T11:00:00Z
 tags: []
 order: 10                  # optional
 ---
@@ -195,14 +204,15 @@ order: 10                  # optional
 
 | Type | Space | Role |
 |---|---|---|
-| `category` | wiki | **Category** (sub-wiki), with an optional introduction text. Default type in the wiki (`note`, the v1 type, is read this way). |
+| `category` | wiki | **Category** (sub-wiki), with an optional introduction text. |
 | `knowledge` | wiki | **Atomic knowledge**: a statement, its sources (§5.7). Leaf of the category tree. |
 | `flashcard` | wiki | Question and expected answer on the parent knowledge item (§5.7). |
-| `source` | library | Source of a knowledge item: bibliographic record, personal file, content (§5.7). Default type in the library. |
-| `summary` | wiki | Description of a sub-wiki, generated by Eugenia (§5.5). |
-| `discussion` | discussions | Personal exchange between the user and Eugenia (§5.6). |
+| `reference` | library | Source of a knowledge item: bibliographic record, personal file, content (§5.7). |
+| `section` | library | Part of the index of a source (§8.6). |
+| `discussion`, `quiz` | discussions | Personal exchange between the user and Eugenia (§5.6). |
+| `message` | discussions | A message, in the one it answers (§5.6). |
 
-An unknown type is reported and treated as the default type of the space.
+An unknown type is reported.
 
 ### 5.5 Summaries (sub-wiki descriptions)
 
@@ -210,15 +220,14 @@ Stored in the `_summary.md` file of the folder of the described **category**, th
 
 ```yaml
 ---
-id: 01JD3M...
 type: summary
-scope: private             # private = all children; public = public children only
 model: claude-sonnet-5-5
-generated: 2026-11-17T11:05:00Z
-locked: false              # true = no longer offer regeneration
-sources:                   # fingerprint of the sources at generation time
-  01JD3K8Z9X...: 3f2a9c1   # child id → git blob SHA (content or summary of the child)
+generated_at: 2026-11-17T11:05:00Z
+locked: true               # optional: no longer offer regeneration
+made_from:                 # fingerprint of the texts it was made from
+  01JD3K8Z9X...: 3f2a9c1   # child id → fingerprint of its description or of its content
 ---
+
 Text of the description…
 ```
 
@@ -229,18 +238,17 @@ Text of the description…
 
 All the exchanges with Eugenia are stored **in the same place**, the `discussions/` folder, and gathered in the Discussions section of the interface.
 
-- A **conversation** (free discussion, quick note) is a folder, `discussions/<date>-<time>-<title>/` (UTC): its **index** (`index.md`: its fields, no message) and **one file per message** beside it, `<date>-<time>-<author>.md`. Each message names the message it **answers** (`parent`): the messages form a **tree** under the page the conversation is about — a reply in the hierarchy of the message it answers —, so that a conversation can branch (another question from the same answer, another answer of Eugenia to the same question). A message without `parent` starts the conversation.
-- A **quiz** and a **saved question** are a single file, `discussions/<date>-<time>-<title>.md`: the messages are stored in it, one section per message. Per-message metadata is carried by an HTML comment invisible when rendered. A discussion of the earlier format (one file) reads the same way, each message answering the previous one; it is converted to a conversation (a folder of the same name) when it is continued.
+- A discussion is a folder, `discussions/<date>-<time>-<title>/` (UTC). Its messages form a **tree**: each message is a node, in the folder of the message it answers, so that a discussion can branch (another question from the same answer, another answer of Eugenia to the same question).
 - The messages are **saved to the repository together, every minute** (not at each message), and when the user finishes a discussion; what the page left unsaved (closed before its minute) is saved when the wiki opens again.
 
-| `kind` | Kind | Attachment |
+| Type | Kind | `about` |
 |---|---|---|
-| absent (`discussion`) | Free discussion ("everything is a discussion", [§5](functional_doc/5_discussion.qmd)). | `about`: page it was opened from (optional). |
-| `question` | Saved question about the tree (§8.5). | `scope_node`: scope of the question. |
-| `quiz` | Review session (§8.3). | `scope_node`: quizzed category. |
-| `note` | Quick note (§8.4). | `about` optional. |
+| `discussion` | Free discussion ("everything is a discussion", [§5](functional_doc/5_discussion.qmd)). | Page it was opened from. |
+| `discussion`, `kind: question` | Saved question about the tree (§8.5). | Scope of the question. |
+| `discussion`, `kind: note` | Quick note (§8.4). | Page it was written on. |
+| `quiz` | Review session (§8.3). | Page being reviewed. |
 
-A discussion also appears on the page of its `about` and `scope_node` nodes.
+A discussion also appears on the page it is about.
 
 ```markdown
 <!-- discussions/2026-11-17-1000-lilith-and-the-black-moon/index.md -->
@@ -248,61 +256,44 @@ A discussion also appears on the page of its `about` and `scope_node` nodes.
 id: 01JD3P...
 type: discussion
 title: Lilith and the Black Moon
-about: 01JD3R...           # page the conversation is about (optional)
+about: 01JD3R...
 ---
 
-<!-- discussions/2026-11-17-1000-lilith-and-the-black-moon/2026-11-17-100000-user.md -->
+<!-- discussions/2026-11-17-1000-lilith-and-the-black-moon/1/index.md -->
 ---
 id: 01JD3T...
 type: message
 author: user
-created: 2026-11-17T10:00:00Z
+created_at: 2026-11-17T10:00:00Z
 ---
 
 What is the link between Lilith and the Black Moon?
 
-<!-- discussions/2026-11-17-1000-lilith-and-the-black-moon/2026-11-17-100012-eugenia.md -->
+<!-- discussions/2026-11-17-1000-lilith-and-the-black-moon/1/1/index.md: its answer -->
 ---
 id: 01JD3U...
 type: message
-author: eugenia
-parent: 01JD3T...          # the message it answers
-created: 2026-11-17T10:00:12Z
+author: ai
+created_at: 2026-11-17T10:00:12Z
 based_on: [01JD3R...]      # elements of the wiki the answer is based on
 ---
 
 In astrology, the "Black Moon" refers to…
 ```
 
-**The quiz is the trace that stores the review state**: the mastery of each flashcard is recomputed by replaying the quizzes (§8.3).
+**The quiz is the trace that stores the review state**: the mastery of each flashcard is recomputed by replaying the quizzes (§8.3). In a quiz, each question starts a branch: the question, the answer of the user in it, then the feedback on this answer:
 
-```markdown
----
-id: 01JD3Q...
-type: discussion
-kind: quiz
-title: Quiz — Religion and beliefs
-scope_node: 01JD3K8Z9X...  # chosen category
-visibility: private
----
-
-## eugenia · 2026-11-17T10:30:00Z
-<!-- eugenia: {"card": "01JD3R...", "role": "question"} -->
-What is the name of the female demon of Jewish tradition, inspired by a Mesopotamian deity?
-
-## user · 2026-11-17T10:30:20Z
-I think it is Lilita the Pita
-
-## eugenia · 2026-11-17T10:30:24Z
-<!-- eugenia: {"card": "01JD3R...", "role": "feedback", "score": 0.3} -->
-The answer is incorrect: Lilith was expected. The spelling is wrong and the addition does not exist.
+```yaml
+type: message
+author: ai
+kind: feedback
+flashcard: 01JD3R...
+score: 0.3
 ```
 
-- Roles: `user`, `eugenia`.
-- Only quizzes count for mastery; `card` refers to a **flashcard**.
+- Only quizzes count for mastery.
 - A discussion is **private by default**; a quiz is never published.
 - The quiz is committed **in one go, at the end of the session** (or when the page closes, through the offline queue). An answer given from the card of a flashcard (§9.2) goes into the quiz of the day of its knowledge item, saved with the other discussions.
-- A conversation is published (when public) as one file, its messages in its index, each with the message it answers.
 
 ### 5.7 Atomic knowledge, flashcards and sources
 
@@ -316,11 +307,11 @@ id: 01JD3R...
 type: knowledge
 title: Lilith
 visibility: public
-created: 2026-11-17T10:30:00Z
 extracted_from: 01JD3S...  # originating source or discussion (optional)
-sources:
-  - ref: 01JD3S...         # library source
-    locator: p. 12         # location in the source (optional)
+references:
+  - 01JD3S...              # library source
+  - reference: 01JD3S...   # the same, with the location in the source
+    locator: p. 12
   - description: Lecture at the Royal Institution   # free reference (optional)
     url: https://example.org
 ---
@@ -341,7 +332,7 @@ See also the [Black Moon](../../science/astronomy/black-moon/index.md).
 id: 01JD3T...
 type: flashcard
 title: What is the name of the female demon of Jewish tradition…
-created: 2026-11-17T10:31:00Z
+created_at: 2026-11-17T10:31:00Z
 ---
 
 ## Question
@@ -360,11 +351,11 @@ Lilith
 ```yaml
 ---
 id: 01JD3S...
-type: source
-kind: article              # book | article | web | video | audio | document | other
+type: reference
+kind: article              # book | article | website | video | audio | document | other
 title: Article on Lilith
 authors: [Jane Doe]
-published: "2019"
+published_at: "2019"
 url: https://example.org/lilith
 file: article.pdf          # personal file, never published
 category: 01JD3K8Z9X...    # wiki category it is filed in (§5.10)
@@ -373,7 +364,7 @@ visibility: private
 ```
 
 - The body (excerpts, summary, reading notes, text of an imported PDF) is the source text for extraction and for its index (§8.6).
-- **Visibility**: each source has its own. A **private source** is published as its **bibliographic record** only (`id`, `type`, `kind`, `title`, `authors`, `published`, `url`, `visibility: private`): its content, personal file, tags and any other key stay private. A public knowledge item that cites a private source therefore keeps its citation in the public part, which leads to the record. The **personal file** is never published.
+- **Visibility**: each source has its own. A **private source** is published as its **bibliographic record** only (`id`, `type`, `kind`, `title`, `authors`, `published_at`, `url`, `visibility: private`): its content, personal file, tags and any other key stay private. A public knowledge item that cites a private source therefore keeps its citation in the public part, which leads to the record. The **personal file** is never published.
 - Deleting a source turns its citations into free references (title, URL, location).
 
 ### 5.8 Links between nodes
@@ -387,13 +378,13 @@ visibility: private
 
 ```yaml
 # .notes/config.yml
+format: 3
 title: My wiki
 root: wiki/                             # the wiki
 library: library/                       # the source library
 discussions: discussions/               # the discussions
 private_repo: user/eugenia-wiki        # copied to the public repository, optional (§7)
 default_visibility: private
-folder_name_max_length: 32
 mastery:                                # algorithm parameters (§8.3)
   initial: 0.5
   alpha: 0.5
@@ -408,9 +399,9 @@ Personal settings (API keys, AI provider, local AI preference) are **not** in th
 The wiki, the library and the discussions form **a single tree**. The wiki gives its structure; the other two spaces are placed in it:
 
 - a **source** is filed in a category of the wiki (`category` field of the source, chosen by the user, proposed when the source is created from a category, or deduced from the knowledge extracted from it: the deepest category common to that knowledge, otherwise the one that holds most of it). Without a category, it is at the root;
-- a **discussion** finds its place under the node it was started from (`about`), otherwise under its scope (`scope_node`), otherwise at the root. A discussion started from a flashcard is placed under its knowledge item.
+- a **discussion** finds its place under the node it was started from (`about`), otherwise at the root. A discussion started from a flashcard is placed under its knowledge item.
 
-The files do not move (the library stays a flat folder, the discussions a flat folder of files): the hierarchy is computed from identifiers, so renaming or moving a category does not touch its sources or discussions. Deleting a node moves up what was placed in it (its parent; for a deleted source, its category). In the interface, a category lists the sources filed in it; in the side tree, each branch shows discreetly how many sources and discussions it holds (two icons with a count), which open the Library or the Discussions filtered on that branch; the library and the discussions can be filtered by branch.
+The files do not move (the library stays a flat folder, the discussions a flat folder of discussions): the hierarchy is computed from identifiers, so renaming or moving a category does not touch its sources or discussions. Deleting a node moves up what was placed in it (its parent; for a deleted source, its category). In the interface, a category lists the sources filed in it; in the side tree, each branch shows discreetly how many sources and discussions it holds (two icons with a count), which open the Library or the Discussions filtered on that branch; the library and the discussions can be filtered by branch.
 
 Every element of the hierarchy — category, knowledge item, source and the sections of its index, discussion — is searched together by Eugenia (§8.5). Quizzes are left out: their answers are the user's attempts, right or wrong.
 
@@ -440,7 +431,7 @@ A description generated from private children **must never** be published. The p
 ### 6.4 Publication
 GitHub Action in the private repository, triggered by every push:
 1. `cli publish --target user/eugenia-wiki-public` builds the filtered tree (rules §6.2 and §6.3) and validates it.
-2. It generates `.notes/index.json` (tree, titles, types, short descriptions, bibliographic records of private sources marked `visibility: private`) and `.notes/config.yml` (without personal settings).
+2. It generates `.notes/index.json` (the list of the published files, with the text of the Markdown ones) and `.notes/config.yml` (without personal settings).
 3. It pushes the result to the public repository **rewriting its history** (a single commit per publication): no private history is exposed, and the commit message repeats nothing from the private repository.
 4. Writing to the public repository uses a secret of the private repository: a *deploy key* or a fine-grained token limited to the public repository, created by `cli init`.
 
@@ -450,7 +441,7 @@ The single instance `openeugenia.github.io/eugenia/` has no server secret and no
 
 | Mode | Use |
 |---|---|
-| **Anonymous** | Reading the public repository over plain HTTP through `raw.githubusercontent.com` (`index.json`, then the Markdown files), without the GitHub API or rate limit. |
+| **Anonymous** | Reading the public repository over plain HTTP through `raw.githubusercontent.com` (`index.json`, then the images and documents), without the GitHub API or rate limit. |
 | **Owner — v1** | Fine-grained GitHub token (read/write limited to the private repository) entered in the settings, stored in the browser (IndexedDB). |
 | **Owner — v2** | "Sign in with GitHub" through an openEugenia GitHub App + a token-exchange micro-service (e.g. Cloudflare Worker). |
 
@@ -508,7 +499,7 @@ $$m_{\text{current}}(d) = m \cdot \beta^{\,(d - e)}$$
 4. **Otherwise (failure, $x \leq 0.5$)**: $f \gets d$ and $\beta \gets 0.95$, i.e. decay restarts at its fastest pace
 5. $e \gets d$
 
-**Storage by replay**: `core` rebuilds the state of each flashcard by replaying in chronological order all the scores found in the quizzes (`discussions/`, `kind: quiz`) of the repository. Consequences:
+**Storage by replay**: `core` rebuilds the state of each flashcard by replaying in chronological order all the scores found in the quizzes (`discussions/`, `type: quiz`) of the repository. Consequences:
 - no mastery data is duplicated or out of sync;
 - a change of the parameters (§5.9) applies retroactively to the whole history;
 - the computed state is cached in IndexedDB and invalidated when a quiz changes (SHA).
@@ -545,9 +536,9 @@ Each source of the library is transformed into an **index**: a tree of concepts 
 1. **Knowledge to extract**: each node also proposes the knowledge worth remembering (at most three per node): a title, a self-contained statement with its learning target in bold, and a first flashcard (question, answer). It is **proposed, never added to the wiki on its own**: the user adds it when they wish — one item, or all the items of the source or of a section, in one click, without review — or reviews it first in the extraction (§8.1), from the source page or from a section, skipping the highlighting. What is already in the wiki is shown as such and never added twice.
 2. **Where it goes**: the knowledge of a source stays **in the category of the source or below it** — Eugenia files it in the existing subcategories of that branch, or creates new subcategories there; a source not filed yet is filed where its knowledge goes. The review shows only the categories of that branch.
 3. **Models**: the user chooses, in the settings or for a batch, between presets of Mistral models (OpenAI-compatible API, `reasoning_effort` when the model supports it), measured on a 30 KB text: Mistral Large with reasoning (≈ 5 min, the most detailed descriptions: about 130 words per node), Mistral Small with reasoning (≈ 40 s, about 60 words), **Mistral Small without reasoning (≈ 25 s, about 50 words, the default)**, Ministral 14B (≈ 45 s, about 70 words) and Ministral 8B (≈ 35 s, about 60 words); or another model. Long answers are streamed: a model that thinks for minutes keeps the connection active. The index is generated once; it is then read at low cost by smaller models (§8.5).
-4. **When**: automatically for a new source and when the text of a source changes (option in the settings), on demand from the source page, from **Eugenia's tasks** (§11.4) — the state of the index of every source, and the indexing of all the missing or stale ones with the chosen model — or in a batch (`eugenia index`, `--extract` to also add the proposed knowledge). Indexing runs **in the background** (two sources at a time): the user keeps browsing, the progress shows in the app bar, and each index is committed when it is ready (with the source, if the source is not saved yet). An index is **stale** when the text of its source changed (fingerprint `text_sha`).
+4. **When**: automatically for a new source and when the text of a source changes (option in the settings), on demand from the source page, from **Eugenia's tasks** (§11.4) — the state of the index of every source, and the indexing of all the missing or stale ones with the chosen model — or in a batch (`eugenia index`, `--extract` to also add the proposed knowledge). Indexing runs **in the background** (two sources at a time): the user keeps browsing, the progress shows in the app bar, and each index is committed when it is ready (with the source, if the source is not saved yet). An index is **stale** when the text of its source changed (its fingerprint is kept with the index).
 5. **Long sources**: read in parts (about 60,000 characters each, three at the same time); each part gets its tree, then the model gathers the main topics of the parts into the top of the tree of the whole source. A part whose answer is cut off is split in two and read again.
-6. **Storage and browsing**: like the wiki, one folder per node with an `index.md`, in the `_index/` folder of the source (format in `docs/format.md`). The index is browsed like the wiki: the source page shows its summary, its sections as cards and its knowledge to extract; each section is a page (breadcrumb through the wiki, the source and the enclosing sections, subsections, previous and next sections); in the side panel, the open source unfolds its index as a tree. Its sections get embeddings (`_index/_embeddings.json`) for the exhaustive search; the page of every indexed element (page or section) gives access to its **embedding vector** (1,024 values with `mistral-embed`, its model and whether it is up to date), to copy or download — for the owner only, since embeddings are never published.
+6. **Storage and browsing**: like the wiki, one folder per node with an `index.md`, in the `_index/` folder of the source (format in `docs/format.md`). The index is browsed like the wiki: the source page shows its summary, its sections as cards and its knowledge to extract; each section is a page (breadcrumb through the wiki, the source and the enclosing sections, subsections, previous and next sections); in the side panel, the open source unfolds its index as a tree. Its sections get embeddings (their `_embedding.json`) for the exhaustive search; the page of every indexed element (page or section) gives access to its **embedding vector** (1,024 values with `mistral-embed`, its model and whether it is up to date), to copy or download — for the owner only, since embeddings are never published.
 7. **Privacy**: a private source follows the "local AI for private content" rule (§11.1); the index of a public source is published with it, never the index of a private one.
 
 ## 9. Web interface

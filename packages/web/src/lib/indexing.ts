@@ -3,7 +3,7 @@
  * reading of an index, and the knowledge it proposes, which the user adds to the wiki when they
  * wish — in one click, without review, filed in the category of the source or below it.
  */
-import { useEffect, useState } from "react";
+import { useMemo } from "react";
 import {
   extractionChanges,
   findIndexNode,
@@ -13,7 +13,6 @@ import {
   knowledgeKey,
   newCandidates,
   readSourceIndex,
-  sourceIndexPages,
   sourceIndexState,
   type ExtractionPlan,
   type KnowledgeCandidate,
@@ -144,7 +143,7 @@ export async function addProposedKnowledge(
   const { workspace } = useWiki.getState();
   const source = workspace?.tree.nodes.get(sourceId);
   if (!workspace || !source) return 0;
-  const index = await readSourceIndex(workspace, source);
+  const index = readSourceIndex(workspace, source);
   const start = index ? findIndexNode(index.root, key) : undefined;
   if (!index || !start) return 0;
   const proposed = indexKnowledge(start)
@@ -169,43 +168,20 @@ export async function addProposedKnowledge(
   });
 }
 
-/** Index of a source, read from its pages (loaded in one batch), or `null` without index. */
+/** Index of a source, or `null` without index. */
 export function useSourceIndex(node: WikiNode | undefined): {
   index: SourceIndexDocument | null;
-  loading: boolean;
   error?: string;
 } {
   const workspace = useWiki((s) => s.workspace);
   const version = useWiki((s) => s.version);
-  const [state, setState] = useState<{
-    index: SourceIndexDocument | null;
-    loading: boolean;
-    error?: string;
-  }>({ index: null, loading: Boolean(node?.sourceIndex?.root) });
-  const root = node?.sourceIndex?.root?.sha;
-  useEffect(() => {
-    if (!workspace || !node?.sourceIndex?.root) {
-      setState({ index: null, loading: false });
-      return;
+  return useMemo(() => {
+    if (!workspace || !node?.sourceIndex?.root) return { index: null };
+    try {
+      return { index: readSourceIndex(workspace, node) };
+    } catch (error) {
+      return { index: null, error: errorMessage(error) };
     }
-    let cancelled = false;
-    setState((s) => ({ ...s, loading: s.index === null }));
-    const pages = sourceIndexPages(workspace.files.keys(), node).flatMap((p) => {
-      const file = workspace.files.get(p);
-      return file ? [file] : [];
-    });
-    workspace
-      .prefetch(pages)
-      .then(() => readSourceIndex(workspace, node))
-      .then(
-        (index) => !cancelled && setState({ index, loading: false }),
-        (error: unknown) =>
-          !cancelled && setState({ index: null, loading: false, error: errorMessage(error) }),
-      );
-    return () => {
-      cancelled = true;
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspace, node?.id, root, version]);
-  return state;
+  }, [workspace, node, version]);
 }

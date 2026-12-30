@@ -90,7 +90,7 @@ export function DiscussionsView({
     for (const entry of listed) {
       if (kind && entry.meta.kind !== kind) continue;
       if (words.length > 0) {
-        const related = [entry.meta.about, entry.meta.scope_node]
+        const related = [entry.meta.about, entry.meta.scope]
           .map((id) => (id ? derived.tree.nodes.get(id)?.title : ""))
           .join(" ");
         const haystack = normalizeTerm(
@@ -232,10 +232,9 @@ export function DiscussionsView({
             <h2 className="discussion-group">{group.label}</h2>
             <ul className="discussion-list">
               {group.entries.map((entry) => {
+                const { about, scope } = entry.meta;
                 const target =
-                  (entry.meta.about && derived.tree.nodes.get(entry.meta.about)) ||
-                  (entry.meta.scope_node && derived.tree.nodes.get(entry.meta.scope_node)) ||
-                  undefined;
+                  derived.tree.nodes.get(about ?? "") ?? derived.tree.nodes.get(scope ?? "");
                 const score = quizScores.get(entry.path);
                 return (
                   <li key={entry.path}>

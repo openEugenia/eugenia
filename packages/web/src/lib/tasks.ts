@@ -9,16 +9,12 @@
  */
 import { create } from "zustand";
 import {
-  newSummaryDocument,
   regenerationOrder,
-  serializeSummary,
   sourceIndexChanges,
   sourceIndexState,
   summaryInvolvesPrivate,
-  summaryPath,
-  summarySources,
-  ulid,
   vectorItems,
+  writeSummary,
   type KnowledgeNode,
   type SummaryScope,
 } from "@openeugenia/core";
@@ -154,8 +150,6 @@ async function runIndexing(task: Task): Promise<boolean> {
   const node = derived?.tree.nodes.get(sourceId);
   if (!workspace || !node || node.type !== "source") return false;
   try {
-    const page = derived!.files.get(node.indexPath);
-    if (page) await workspace.prefetch([page]);
     const state = await sourceIndexState(workspace, node);
     const context = await indexingContext(!node.isPublic, controller.signal, task.preset);
     const { indexSource } = await import("@openeugenia/ai");
@@ -172,7 +166,7 @@ async function runIndexing(task: Task): Promise<boolean> {
       },
     );
     if (controller.signal.aborted) return false;
-    await exclusive(() => saveIndex(sourceId, context.provider.info.model, state.textSha, root));
+    await exclusive(() => saveIndex(sourceId, context.provider.info.model, state.text, root));
     return true;
   } catch (error) {
     if (!(await isAbort(error))) toast(`Indexing "${node.title}": ${errorMessage(error)}`, "error");
@@ -187,15 +181,14 @@ async function runIndexing(task: Task): Promise<boolean> {
 async function saveIndex(
   sourceId: string,
   model: string,
-  textSha: string,
+  text: string,
   root: KnowledgeNode,
 ): Promise<void> {
   const { workspace, stage, commit } = useWiki.getState();
   // The source may have been renamed in the meantime: the index goes next to its page.
   const current = workspace?.tree.nodes.get(sourceId);
   if (!workspace || !current) return;
-  // Every page of the previous index is known before writing the new one.
-  const changes = sourceIndexChanges(workspace, current, { model, textSha, root });
+  const changes = await sourceIndexChanges(workspace, current, { model, text, root });
   const message = `Index of "${current.title}"`;
   await stage(changes, message);
   const paths = changes.map((c) => c.path);
@@ -211,7 +204,7 @@ async function saveIndex(
           discussions: [],
         });
         const sections = items.filter((i) => i.kind === "section");
-        const staged = await stageEmbeddings(sections, sections);
+        const staged = await stageEmbeddings(sections);
         paths.push(...staged.changes.map((c) => c.path));
       }
     } catch (error) {
@@ -269,7 +262,7 @@ async function runSummary(task: Task): Promise<boolean> {
   const node = derived?.tree.nodes.get(task.nodeId);
   if (!workspace || !derived || !node) return false;
   // Re-evaluated in the meantime, or locked: nothing to do.
-  const status = derived.summaryStates[scope].get(node.id)?.status;
+  const status = derived.summaryStates[scope].get(node.id);
   if (status !== "stale" && status !== "missing") return true;
   try {
     const { summarizeNode, summaryInputFor } = await import("@openeugenia/ai");
@@ -281,22 +274,19 @@ async function runSummary(task: Task): Promise<boolean> {
     const text = await summarizeNode(context, input);
     if (task.controller.signal.aborted || !text) return false;
     await exclusive(async () => {
-      const { derived: current, stage, commit } = useWiki.getState();
-      const target = current?.tree.nodes.get(node.id);
-      if (!current || !target) return;
-      const path = summaryPath(target, scope);
-      const existing = current.summaries.get(path);
-      const doc = newSummaryDocument({
-        id: existing?.fields.id || ulid(),
-        scope,
+      const { workspace: ws, stage, commit } = useWiki.getState();
+      const target = ws?.derived?.tree.nodes.get(node.id);
+      if (!ws || !target) return;
+      const changes = await writeSummary(ws, node.id, scope, {
         body: text,
-        sources: summarySources(current.tree, target, scope),
         model: context.provider.info.model,
-        locked: existing?.fields.locked ?? false,
       });
       const message = `Description of "${target.title}"${scope === "public" ? " (public)" : ""}`;
-      await stage([{ op: "write", path, content: serializeSummary(doc) }], message);
-      await commit(message, [path]);
+      await stage(changes, message);
+      await commit(
+        message,
+        changes.map((c) => c.path),
+      );
     });
     return true;
   } catch (error) {

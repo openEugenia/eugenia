@@ -1,11 +1,10 @@
 /**
- * Common hierarchy of the three spaces (§5.10). The wiki gives the structure; the library and
+ * Common hierarchy of the three spaces. The wiki gives the structure; the library and
  * the discussions are placed in it:
  *
  * - a **source** is filed in a category of the wiki (`category` field, the root by default);
- * - a **discussion** is placed under the page it was started from (`about`), otherwise under
- *   its scope (`scope_node`), otherwise at the root. A discussion started from a flashcard is
- *   placed under its knowledge item.
+ * - a **discussion** is placed under the page it is about, or the source if it is about one of its
+ *   sections. A discussion started from a flashcard is placed under its knowledge item.
  *
  * The files do not move: the hierarchy is computed from identifiers, so renaming or moving a
  * category does not touch its sources or discussions. Every element of the hierarchy (category,
@@ -40,10 +39,10 @@ export interface Hierarchy {
 /** Node a discussion is placed under. */
 export function discussionPlace(
   tree: WikiTree,
-  meta: Pick<DiscussionMeta, "about" | "scope_node">,
+  meta: Pick<DiscussionMeta, "about" | "scope">,
 ): string {
-  for (const id of [meta.about, meta.scope_node]) {
-    const node = id ? tree.nodes.get(id) : undefined;
+  for (const id of [meta.about, meta.scope]) {
+    const node = id ? tree.nodes.get(tree.sections.get(id)?.sourceId ?? id) : undefined;
     if (!node || node.virtual) continue;
     if (node.type === "flashcard" && node.parentId) return node.parentId;
     return node.id;

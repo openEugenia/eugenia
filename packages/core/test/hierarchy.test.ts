@@ -1,30 +1,25 @@
 import { describe, expect, it } from "vitest";
 import {
   buildHierarchy,
-  buildIndex,
   buildPublication,
+  categoryForSource,
   cosineSimilarity,
   deleteNode,
   discussionInBranch,
-  embeddingChanges,
   discussionsInBranch,
+  elementVector,
+  embeddingChanges,
   findIndexNode,
   hierarchyAncestors,
   indexAncestry,
   indexKnowledge,
   isInBranch,
-  metasFromIndex,
   normalizeKnowledgeTree,
   parsePage,
-  parseSectionEmbeddings,
-  parseSectionId,
   readSourceIndex,
-  sectionId,
   sourceIndexChanges,
   sourceIndexState,
-  sourceIndexStatus,
   sourceIndexText,
-  sourceIndexTextSha,
   sourceSections,
   sourcesIn,
   sourcesInBranch,
@@ -33,9 +28,7 @@ import {
   vectorItems,
   type KnowledgeNode,
 } from "../src/index.ts";
-import { applyChanges, memoryWiki, page, type Files } from "./helpers.ts";
-
-const CONFIG = "title: Test\nroot: wiki/\n";
+import { applyChanges, CONFIG, discussion, memoryWiki, page, type Files } from "./helpers.ts";
 
 const TREE: KnowledgeNode = {
   name: "Article on Lilith",
@@ -58,11 +51,6 @@ const TREE: KnowledgeNode = {
   ],
 };
 
-function discussion(fields: Record<string, string>, body = ""): string {
-  const lines = Object.entries(fields).map(([k, v]) => `${k}: ${v}`);
-  return `---\ntype: discussion\n${lines.join("\n")}\n---\n${body ? `\n${body}\n` : ""}`;
-}
-
 const BASE: Files = {
   ".notes/config.yml": CONFIG,
   "wiki/index.md": page({ id: "R", title: "Root", visibility: "public" }),
@@ -79,34 +67,35 @@ const BASE: Files = {
   "library/article/index.md": page(
     {
       id: "SRC",
-      type: "source",
+      type: "reference",
       title: "Article on Lilith",
       category: "MYT",
       visibility: "public",
     },
     "Lilith comes from Mesopotamia.",
   ),
-  "library/book/index.md": page({ id: "BOOK", type: "source", title: "Book", category: "REL" }),
-  "library/loose/index.md": page({ id: "LOOSE", type: "source", title: "Loose" }),
-  "library/lost/index.md": page({ id: "LOST", type: "source", title: "Lost", category: "GONE" }),
-  "library/odd/index.md": page({ id: "ODD", type: "source", title: "Odd", category: "K" }),
-  "discussions/2026-01-01-1000-about-card.md": discussion(
+  "library/book/index.md": page({ id: "BOOK", type: "reference", title: "Book", category: "REL" }),
+  "library/loose/index.md": page({ id: "LOOSE", type: "reference", title: "Loose" }),
+  "library/lost/index.md": page({ id: "LOST", type: "reference", title: "Lost", category: "GONE" }),
+  "library/odd/index.md": page({ id: "ODD", type: "reference", title: "Odd", category: "K" }),
+  ...discussion(
+    "2026-01-01-1000-about-card",
     { id: "D1", title: "About the card", about: "C" },
-    "## user · 2026-01-01T10:00:00Z\nWho is Lilith?\n\n## eugenia · 2026-01-01T10:00:05Z\nA demon.",
+    {
+      "1": { content: "Who is Lilith?" },
+      "1/1": { fields: { author: "ai" }, content: "A demon." },
+    },
   ),
-  "discussions/2026-01-01-1100-about-source.md": discussion({
+  ...discussion("2026-01-01-1100-about-source", {
     id: "D2",
     title: "About the source",
     about: "SRC",
   }),
-  "discussions/2026-01-01-1200-quiz.md": discussion({
-    id: "Q",
-    kind: "quiz",
-    title: "Quiz",
-    scope_node: "REL",
-  }),
-  "discussions/2026-01-01-1300-note.md": discussion({ id: "N", kind: "note", title: "Note" }),
+  ...discussion("2026-01-01-1200-quiz", { id: "Q", type: "quiz", title: "Quiz", about: "REL" }),
+  ...discussion("2026-01-01-1300-note", { id: "N", kind: "note", title: "Note", about: "R" }),
 };
+
+const D = (name: string): string => `discussions/2026-01-01-${name}/index.md`;
 
 async function placed(files: Files) {
   const wiki = await memoryWiki(files);
@@ -126,9 +115,9 @@ describe("common hierarchy", () => {
     expect(filed("LOOSE")).toBe("R");
     expect(filed("LOST")).toBe("R");
     expect(filed("ODD")).toBe("R");
-    const codes = wiki.tree.problems.map((p) => `${p.code}:${p.nodeId}`);
-    expect(codes).toContain("unknown-category:LOST");
-    expect(codes).toContain("not-a-category:ODD");
+    const codes = validateWiki(wiki.view).map((p) => `${p.code}:${p.nodeId}`);
+    expect(codes).toContain("unknown-node:LOST");
+    expect(codes).toContain("wrong-class:ODD");
     expect(sourcesIn(wiki.tree, "MYT").map((s) => s.id)).toEqual(["SRC"]);
     expect(
       sourcesInBranch(wiki.tree, "REL")
@@ -143,29 +132,17 @@ describe("common hierarchy", () => {
 
   it("places each discussion under the page it was started from", async () => {
     const { wiki, hierarchy } = await placed(BASE);
-    const place = (path: string): string | undefined =>
-      hierarchy.placeOf.get(`discussions/${path}.md`);
+    const place = (path: string): string | undefined => hierarchy.placeOf.get(D(path));
     // From a flashcard: under its knowledge item.
-    expect(place("2026-01-01-1000-about-card")).toBe("K");
-    expect(place("2026-01-01-1100-about-source")).toBe("SRC");
-    expect(place("2026-01-01-1200-quiz")).toBe("REL");
-    expect(place("2026-01-01-1300-note")).toBe("R");
-    expect(hierarchy.discussionById.get("D2")?.path).toBe(
-      "discussions/2026-01-01-1100-about-source.md",
-    );
+    expect(place("1000-about-card")).toBe("K");
+    expect(place("1100-about-source")).toBe("SRC");
+    expect(place("1200-quiz")).toBe("REL");
+    expect(place("1300-note")).toBe("R");
+    expect(hierarchy.discussionById.get("D2")?.path).toBe(D("1100-about-source"));
     expect(hierarchy.sourcesAt.get("MYT")?.map((s) => s.id)).toEqual(["SRC"]);
     // A discussion about a source belongs to the branch of the category of the source.
-    expect(
-      discussionInBranch(
-        wiki.tree,
-        hierarchy,
-        "MYT",
-        "discussions/2026-01-01-1100-about-source.md",
-      ),
-    ).toBe(true);
-    expect(
-      discussionInBranch(wiki.tree, hierarchy, "MYT", "discussions/2026-01-01-1300-note.md"),
-    ).toBe(false);
+    expect(discussionInBranch(wiki.tree, hierarchy, "MYT", D("1100-about-source"))).toBe(true);
+    expect(discussionInBranch(wiki.tree, hierarchy, "MYT", D("1300-note"))).toBe(false);
   });
 
   it("files a source in another category, or at the root", async () => {
@@ -183,14 +160,13 @@ describe("common hierarchy", () => {
     const after = await placed(applyChanges(BASE, changes));
     // The source moves to the parent category, the discussion of the deleted knowledge too.
     expect(after.wiki.tree.nodes.get("SRC")?.filedIn).toBe("REL");
-    expect(after.hierarchy.placeOf.get("discussions/2026-01-01-1000-about-card.md")).toBe("REL");
-    expect(after.wiki.tree.problems.filter((p) => p.code === "unknown-category")).toHaveLength(1);
+    expect(after.hierarchy.placeOf.get(D("1000-about-card"))).toBe("REL");
+    const unknown = validateWiki(after.wiki.view).filter((p) => p.code === "unknown-node");
+    expect(unknown.map((p) => p.nodeId)).toEqual(["LOST"]);
 
     const fromSource = await deleteNode(wiki.view, "SRC");
     const afterSource = await placed(applyChanges(BASE, fromSource));
-    expect(afterSource.hierarchy.placeOf.get("discussions/2026-01-01-1100-about-source.md")).toBe(
-      "MYT",
-    );
+    expect(afterSource.hierarchy.placeOf.get(D("1100-about-source"))).toBe("MYT");
 
     // At the root, the category disappears.
     const top = await deleteNode(wiki.view, "REL", { recursive: true });
@@ -199,41 +175,42 @@ describe("common hierarchy", () => {
   });
 });
 
-/** Files of the index of the article, generated like the app does. */
+/** The files, with an index of the article generated like the app does. */
 async function indexed(files: Files, root: KnowledgeNode = TREE): Promise<Files> {
   const wiki = await memoryWiki(files);
-  const changes = sourceIndexChanges(wiki.view, wiki.tree.nodes.get("SRC")!, {
+  const source = wiki.tree.nodes.get("SRC")!;
+  const changes = await sourceIndexChanges(wiki.view, source, {
     model: "mistral-large-latest",
-    textSha: "abc1234",
+    text: sourceIndexText(wiki.view, source),
     root,
     now: new Date("2026-11-23T10:00:00.500Z"),
   });
   return applyChanges(files, changes);
 }
 
-describe("index of a source (_index/, one page per node)", () => {
-  it("writes one Markdown page per node, like the wiki, and reads the tree back", async () => {
+const INDEX = "library/article/_index";
+
+describe("index of a source (_index/, one node per section)", () => {
+  it("writes one node per section, and reads the tree back", async () => {
     const files = await indexed(BASE);
-    expect(Object.keys(files).filter((p) => p.startsWith("library/article/_index/"))).toEqual([
-      "library/article/_index/index.md",
-      "library/article/_index/origins/index.md",
-      "library/article/_index/origins/lilitu/index.md",
-      "library/article/_index/black-moon/index.md",
+    expect(
+      Object.keys(files)
+        .filter((p) => /^library.article._/.test(p))
+        .sort(),
+    ).toEqual([
+      `${INDEX}/black-moon/index.md`,
+      `${INDEX}/index.md`,
+      `${INDEX}/origins/_knowledge.md`,
+      `${INDEX}/origins/index.md`,
+      `${INDEX}/origins/lilitu/index.md`,
     ]);
-    expect(files["library/article/_index/index.md"]).toBe(
-      "---\ntype: source-index\ntitle: Article on Lilith\nmodel: mistral-large-latest\ntext_sha: abc1234\ngenerated: 2026-11-23T10:00:00Z\n---\n\nThe figure of Lilith, from Mesopotamia to astrology.\n",
+    expect(files[`${INDEX}/index.md`]).toMatch(
+      /^---\ntype: summary\nmodel: mistral-large-latest\ngenerated_at: 2026-11-23T10:00:00Z\nmade_from:\n +SRC: \w{7}\n---\n\nThe figure of Lilith, from Mesopotamia to astrology\.\n$/,
     );
-    expect(files["library/article/_index/origins/index.md"]).toBe(
+    expect(files[`${INDEX}/origins/index.md`]).toMatch(/^---\nid: \w{26}\ntype: section\n/);
+    expect(files[`${INDEX}/origins/_knowledge.md`]).toMatch(/^---\ntype: knowledge-proposals\n/);
+    expect(files[`${INDEX}/origins/_knowledge.md`]!.split("---\n")[2]).toBe(
       [
-        "---",
-        "type: section",
-        "title: Origins",
-        "order: 1",
-        "---",
-        "",
-        "Lilith comes from Mesopotamian demonology.",
-        "",
-        "## Knowledge to extract",
         "",
         "### Mesopotamian origin of Lilith",
         "**Lilith** comes from Mesopotamian demonology.",
@@ -245,28 +222,28 @@ describe("index of a source (_index/, one page per node)", () => {
     );
     const wiki = await memoryWiki(files);
     const source = wiki.tree.nodes.get("SRC")!;
-    expect(source.sourceIndex?.root?.path).toBe("library/article/_index/index.md");
+    expect(source.sourceIndex?.root?.path).toBe(`${INDEX}/index.md`);
     expect(source.sourceIndex?.pages).toHaveLength(4);
-    // The pages of the index are not pages of the library.
-    expect(wiki.tree.problems.filter((p) => p.code === "nested-source")).toEqual([]);
-    const doc = (await readSourceIndex(wiki.view, source))!;
-    expect(doc).toMatchObject({ model: "mistral-large-latest", textSha: "abc1234" });
+    // The sections are nodes, but not pages of the library.
+    expect(validateWiki(wiki.view).filter((p) => p.path?.includes("/_index/"))).toEqual([]);
+    expect([...wiki.tree.nodes.values()].filter((n) => n.path.includes("_index"))).toEqual([]);
+    const doc = readSourceIndex(wiki.view, source)!;
+    expect(doc).toMatchObject({ model: "mistral-large-latest", generated: "2026-11-23T10:00:00Z" });
+    expect(doc.root.id).toBe("SRC");
     expect(doc.root.children.map((c) => c.key)).toEqual(["origins", "black-moon"]);
     expect(doc.root.children[0]!.knowledge).toEqual(TREE.children[0]!.knowledge);
 
-    const sections = sourceSections("SRC", doc.root);
+    const sections = sourceSections(doc.root);
     expect(sections.map((s) => `${s.key} ${s.name} [${s.path.join("/")}]`)).toEqual([
       "origins Origins []",
       "origins/lilitu Lilitu [Origins]",
       "black-moon Black Moon []",
     ]);
     expect(sections[0]!.childKeys).toEqual(["origins/lilitu"]);
-    expect(sectionId("SRC", "origins/lilitu")).toBe("SRC#origins/lilitu");
-    expect(parseSectionId("SRC#origins/lilitu")).toEqual({
+    expect(wiki.tree.sections.get(sections[1]!.id)).toEqual({
       sourceId: "SRC",
       key: "origins/lilitu",
     });
-    expect(parseSectionId("SRC")).toBeNull();
     expect(findIndexNode(doc.root, "origins/lilitu")?.name).toBe("Lilitu");
     expect(findIndexNode(doc.root, "origins/other")).toBeUndefined();
     expect(indexAncestry(doc.root, "origins/lilitu").map((n) => n.name)).toEqual([
@@ -279,25 +256,21 @@ describe("index of a source (_index/, one page per node)", () => {
 
   it("replaces a previous index, and follows its source when it is renamed", async () => {
     const files = await indexed(BASE);
-    const again = await indexed(
-      {
-        ...files,
-        "library/article/_tree.json": "{}",
-        "library/article/_tree.embeddings.json": "{}",
-      },
-      { ...TREE, children: [TREE.children[1]!] },
+    const again = await indexed(files, { ...TREE, children: [TREE.children[1]!] });
+    expect(
+      Object.keys(again)
+        .filter((p) => p.includes("/_index/"))
+        .sort(),
+    ).toEqual([`${INDEX}/black-moon/index.md`, `${INDEX}/index.md`]);
+    // The section that is still there keeps its identifier.
+    const id = (text: string): string => /^id: (\w+)$/m.exec(text)![1]!;
+    expect(id(again[`${INDEX}/black-moon/index.md`]!)).toBe(
+      id(files[`${INDEX}/black-moon/index.md`]!),
     );
-    // The first format of the index (JSON) is replaced.
-    expect(again["library/article/_tree.json"]).toBeUndefined();
-    expect(again["library/article/_tree.embeddings.json"]).toBeUndefined();
-    expect(Object.keys(again).filter((p) => p.includes("/_index/"))).toEqual([
-      "library/article/_index/index.md",
-      "library/article/_index/black-moon/index.md",
-    ]);
     const wiki = await memoryWiki(files);
     const renamed = applyChanges(files, await updatePage(wiki.view, "SRC", { title: "Lilith" }));
     expect(renamed["library/lilith/_index/origins/lilitu/index.md"]).toBe(
-      files["library/article/_index/origins/lilitu/index.md"],
+      files[`${INDEX}/origins/lilitu/index.md`],
     );
   });
 
@@ -321,21 +294,20 @@ describe("index of a source (_index/, one page per node)", () => {
       knowledge: [{ title: "Knowledge", statement: "A **fact**.", question: "Q?", answer: "A" }],
       children: [{ name: "Kept", description: "", knowledge: [], children: [] }],
     });
-    const text = sourceIndexText(BASE["library/article/index.md"]!);
-    expect(text).toBe("# Article on Lilith\n\nLilith comes from Mesopotamia.");
-    const sha = await sourceIndexTextSha(text);
-    const wiki = await memoryWiki(await indexed(BASE));
-    const state = await sourceIndexState(wiki.view, wiki.tree.nodes.get("SRC")!);
-    expect(state.status).toBe("stale");
-    expect(sourceIndexStatus(state.meta, sha)).toBe("stale");
-    expect(sourceIndexStatus({ ...state.meta!, textSha: sha }, sha)).toBe("current");
-    expect(sourceIndexStatus(null, sha)).toBe("missing");
-  });
-
-  it("reports an unreadable index", async () => {
-    const wiki = await memoryWiki({ ...BASE, "library/article/_index/origins/index.md": "x" });
-    const problems = await validateWiki(wiki.view);
-    expect(problems.map((p) => p.code)).toContain("invalid-source-index");
+    const files = await indexed(BASE);
+    const state = async (changed: Files) => {
+      const wiki = await memoryWiki(changed);
+      return sourceIndexState(wiki.view, wiki.tree.nodes.get("SRC")!);
+    };
+    expect(await state(files)).toMatchObject({
+      status: "current",
+      text: "# Article on Lilith\n\nLilith comes from Mesopotamia.",
+      meta: { model: "mistral-large-latest", generated: "2026-11-23T10:00:00Z" },
+    });
+    const path = "library/article/index.md";
+    const edited = { ...files, [path]: files[path]!.replace("Mesopotamia.", "Sumer.") };
+    expect((await state(edited)).status).toBe("stale");
+    expect((await state(BASE)).status).toBe("missing");
   });
 });
 
@@ -350,62 +322,75 @@ describe("search by meaning across the hierarchy", () => {
         .filter((i) => i.kind === kind)
         .map((i) => i.id)
         .sort();
-    expect(byKind("discussion")).toEqual(["D1", "D2", "N"]);
-    expect(byKind("section")).toEqual(["SRC#black-moon", "SRC#origins", "SRC#origins/lilitu"]);
+    // One vector per message, and one for a discussion whose title says something.
+    const discussed = items.filter((i) => i.kind === "discussion");
+    expect(new Set(discussed.map((i) => i.elementId))).toEqual(new Set(["D1", "D2", "N"]));
+    expect(discussed.filter((i) => i.elementId === "D1").map((i) => i.text)).toEqual([
+      "About the card",
+      "Who is Lilith?",
+      "A demon.",
+    ]);
+    expect(discussed.every((i) => !i.isPublic)).toBe(true);
+    expect(discussed.find((i) => i.elementId === "D1")!.discussionPath).toBe(D("1000-about-card"));
+    expect(
+      items
+        .filter((i) => i.kind === "section")
+        .map((i) => i.sectionKey)
+        .sort(),
+    ).toEqual(["black-moon", "origins", "origins/lilitu"]);
     expect(byKind("page")).toContain("SRC");
     expect(byKind("page")).not.toContain("C");
-    const lilitu = items.find((i) => i.id === "SRC#origins/lilitu")!;
-    expect(lilitu.text).toBe("Article on Lilith › Origins › Lilitu\n\nMesopotamian wind demons.");
-    expect(lilitu).toMatchObject({
-      status: "missing",
-      isPublic: true,
-      file: "library/article/_index/_embeddings.json",
+    const lilitu = items.find((i) => i.sectionKey === "origins/lilitu")!;
+    expect(lilitu.text).toContain("Mesopotamian wind demons.");
+    expect(lilitu).toMatchObject({ status: "missing", isPublic: true });
+    expect(lilitu.node?.id).toBe("SRC");
+
+    // Only some of them.
+    const some = await vectorItems(wiki.view, "mistral-embed", {
+      nodes: [wiki.tree.nodes.get("SRC")!],
+      discussions: [],
     });
-    // The knowledge proposed by a section is part of its meaning.
-    expect(items.find((i) => i.id === "SRC#origins")!.text).toContain(
-      "**Lilith** comes from Mesopotamian demonology.",
-    );
-    const d1 = items.find((i) => i.id === "D1")!;
-    expect(d1.text).toBe("About the card\n\nUser: Who is Lilith?\n\nEugenia: A demon.");
-    expect(d1.file).toBe("discussions/_embeddings/2026-01-01-1000-about-card.json");
-    expect(d1.isPublic).toBe(false);
+    expect(some.map((i) => i.kind).sort()).toEqual(["page", "section", "section", "section"]);
   });
 
-  it("writes the vectors and keeps the current ones of the other sections", async () => {
+  it("writes one vector beside each node, and keeps the current ones", async () => {
     const files = await indexed(BASE);
     const wiki = await memoryWiki(files);
     const items = await vectorItems(wiki.view, "mistral-embed");
     const vectors = new Map(items.map((item, i) => [item.id, unit(i % 8)]));
-    const changes = embeddingChanges(items, vectors, "mistral-embed");
-    const written = applyChanges(files, changes);
-    expect(Object.keys(written)).toContain("discussions/_embeddings/2026-01-01-1300-note.json");
-    const sections = parseSectionEmbeddings(written["library/article/_index/_embeddings.json"]!);
-    expect([...sections.items.keys()]).toEqual(["origins", "origins/lilitu", "black-moon"]);
+    const written = applyChanges(
+      files,
+      await embeddingChanges(wiki.view, items, vectors, "mistral-embed"),
+    );
+    expect(Object.keys(written)).toContain(`${INDEX}/origins/lilitu/_embedding.json`);
+    expect(Object.keys(written)).toContain(
+      "discussions/2026-01-01-1000-about-card/1/1/_embedding.json",
+    );
 
     // Every vector is current; only one section changes.
     const again = await memoryWiki(written);
-    expect(again.tree.nodes.get("SRC")?.sourceIndex?.embeddings).toBeDefined();
     const current = await vectorItems(again.view, "mistral-embed");
-    expect(current.filter((i) => i.status !== "current")).toEqual([]);
-    expect(current.find((i) => i.id === "D1")?.vector).toBeDefined();
-    const one = new Map([["SRC#black-moon", unit(3)]]);
-    const [change] = embeddingChanges(current, one, "mistral-embed");
-    const updated = parseSectionEmbeddings((change as { content: string }).content);
-    expect(updated.items.size).toBe(3);
-    expect(cosineSimilarity(updated.items.get("black-moon")!.vector, unit(3))).toBeGreaterThan(
-      0.99,
+    expect(current.filter((i) => i.status !== "current" || !i.vector)).toEqual([]);
+    const { id } = current.find((i) => i.sectionKey === "black-moon")!;
+    const changes = await embeddingChanges(
+      again.view,
+      current,
+      new Map([[id, unit(3)]]),
+      "mistral-embed",
     );
-    expect(
-      cosineSimilarity(updated.items.get("origins")!.vector, sections.items.get("origins")!.vector),
-    ).toBeGreaterThan(0.99);
+    expect(changes.map((c) => c.path)).toEqual([`${INDEX}/black-moon/_embedding.json`]);
+    const updated = await memoryWiki(applyChanges(written, changes));
+    const vector = await elementVector(updated.view, id);
+    expect(vector).toMatchObject({ status: "current", model: "mistral-embed" });
+    expect(cosineSimilarity(vector!.values, unit(3))).toBeGreaterThan(0.99);
   });
 });
 
 describe("publication of the common hierarchy", async () => {
   const files: Files = {
     ...(await indexed(BASE)),
-    "library/article/_index/_embeddings.json": "{}",
-    "library/book/_index/index.md": "---\ntype: source-index\ntext_sha: x\n---\n",
+    [`${INDEX}/origins/_embedding.json`]: "{}",
+    "library/book/_index/index.md": page({ model: "m" }, "What the book says."),
   };
 
   it("publishes the index of a public source, and a category only if it is public", async () => {
@@ -414,7 +399,7 @@ describe("publication of the common hierarchy", async () => {
     const paths = publication.files.map((f) => f.path);
     expect(paths).toContain("library/article/_index/index.md");
     expect(paths).toContain("library/article/_index/origins/lilitu/index.md");
-    expect(paths).not.toContain("library/article/_index/_embeddings.json");
+    expect(paths.filter((p) => /_embedding|_knowledge/.test(p))).toEqual([]);
     expect(paths).not.toContain("library/book/_index/index.md");
     expect(publication.stats.indexes).toBe(1);
     const content = (path: string): string =>
@@ -423,21 +408,7 @@ describe("publication of the common hierarchy", async () => {
     expect(parsePage(content("library/article/index.md")).fields.category).toBeUndefined();
     // The record of a private source keeps a public category.
     expect(parsePage(content("library/book/index.md")).fields.category).toBe("REL");
-    const book = publication.index.nodes.find((n) => n.id === "BOOK");
-    expect(book?.category).toBe("REL");
-    expect(publication.index.version).toBe(4);
-  });
-
-  it("rebuilds the categories of sources from index.json", async () => {
-    const wiki = await memoryWiki(files);
-    const index = buildIndex({
-      config: wiki.config,
-      tree: wiki.tree,
-      files: [],
-      nodes: [{ id: "SRC", category: "MYT" }],
-    });
-    const metas = metasFromIndex(index);
-    expect(metas.get("library/article/index.md")?.category).toBe("MYT");
+    expect(publication.index.texts["library/book/index.md"]).toContain("category: REL");
   });
 });
 
@@ -456,8 +427,7 @@ describe("discussions of a branch", () => {
   });
 });
 
-describe("category of a source drawn from its knowledge", async () => {
-  const { categoryForSource } = await import("../src/index.ts");
+describe("category of a source drawn from its knowledge", () => {
   const parents: Record<string, string> = { S: "R", A: "S", P: "S", H: "R", N: "A" };
   const parentOf = (id: string): string | undefined => parents[id];
   it("takes the deepest common category, or the most used one", () => {

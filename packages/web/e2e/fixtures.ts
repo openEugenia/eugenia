@@ -18,10 +18,10 @@ export async function demoRepos(): Promise<{ privateRepo: FakeRepo; publicRepo: 
   );
   const readText = async (path: string): Promise<string> => files.get(path)!.toString("utf8");
   const wiki = await loadWiki({ files: repoFiles, readText });
-  const publication = await buildPublication(
-    { config: wiki.config, tree: wiki.tree, files: wiki.files, readText },
-    { privateRepo: "alice/eugenia-wiki", publicRepo: "alice/eugenia-wiki-public" },
-  );
+  const publication = await buildPublication(wiki, {
+    privateRepo: "alice/eugenia-wiki",
+    publicRepo: "alice/eugenia-wiki-public",
+  });
   if (!publication.ok) throw new Error("Invalid demo publication");
   const out = new Map<string, Buffer>();
   for (const file of publication.files)
@@ -77,4 +77,16 @@ export async function browse(page: Page, url: string): Promise<void> {
     history.pushState(null, "", target);
     window.dispatchEvent(new PopStateEvent("popstate"));
   }, url);
+}
+
+/** Files of a discussion, by path in its folder: each message is in the one it answers. */
+export function discussionFiles(
+  repo: FakeRepo,
+  name: string | RegExp,
+): { path: string; text: string }[] {
+  return repo.paths().flatMap((path) => {
+    const [, folder = "", rest] = /^discussions\/([^/]+)\/(.+)$/.exec(path) ?? [];
+    const matches = typeof name === "string" ? folder.endsWith(name) : name.test(folder);
+    return rest && matches ? [{ path: rest, text: repo.read(path)! }] : [];
+  });
 }

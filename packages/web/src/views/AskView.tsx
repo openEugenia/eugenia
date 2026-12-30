@@ -16,19 +16,14 @@ import {
   Sparkles,
   Square,
 } from "lucide-react";
-import {
-  discussionEntries,
-  isCategory,
-  newDiscussionDocument,
-  newDiscussionPath,
-  writeDiscussion,
-} from "@openeugenia/core";
+import { isCategory, newMessage } from "@openeugenia/core";
 import { askTree, isAbortError, type TreeEntry } from "@openeugenia/ai";
 import { Breadcrumb, InfoBox, Spinner } from "../components/common.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { NodePicker } from "../components/NodePicker.tsx";
 import { taskContext } from "../lib/ai.ts";
-import { elementLink, portableLinks } from "../lib/discussions.ts";
+import { commitDiscussion, newConversation, saveMessages } from "../lib/conversation.ts";
+import { elementLink } from "../lib/discussions.ts";
 import { peekHandoff, takeHandoff } from "../lib/handoff.ts";
 import { useCanEdit, useDerived, useIsOwner, useReveal } from "../lib/hooks.ts";
 import { branchInvolvesPrivate, hierarchyNavigator, semanticCandidates } from "../lib/retrieval.ts";
@@ -51,8 +46,6 @@ interface Consulted {
   path: string[];
   cited: boolean;
 }
-
-const now = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 
 const STEP_LABELS: Record<Step["kind"], string> = {
   found: "Found by meaning",
@@ -176,21 +169,13 @@ export function AskView({ id }: { id?: string }) {
   };
 
   const save = async (): Promise<void> => {
-    const { workspace, stage, commit } = useWiki.getState();
-    if (!workspace || !answer) return;
-    const title = asked.length > 70 ? `${asked.slice(0, 67)}…` : asked;
-    const path = newDiscussionPath(workspace.config, title, discussionEntries(workspace));
-    const doc = newDiscussionDocument({ title, kind: "question", scopeNode: scope.id });
-    doc.messages = [
-      { role: "user", timestamp: now(), content: asked },
-      {
-        role: "eugenia",
-        timestamp: now(),
-        content: portableLinks(answer, path, derived.tree, derived.discussionById),
-      },
-    ];
-    await stage([writeDiscussion(path, doc)], `Question — ${title}`);
-    await commit(`Question — ${title}`, [path]);
+    if (!answer) return;
+    const question = newMessage("user", asked);
+    const { path, doc } = await saveMessages(
+      { path: null, doc: newConversation(asked, { about: scope.id, kind: "question" }) },
+      [question, newMessage("eugenia", answer, { parent: question.meta!.id! })],
+    );
+    await commitDiscussion(path, `Question — ${doc.fields.title}`);
     toast("Question saved in your discussions.", "success");
     navigate({ name: "discussion", path });
   };

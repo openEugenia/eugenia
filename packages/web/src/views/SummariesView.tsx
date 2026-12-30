@@ -6,14 +6,10 @@
 import { useMemo, useState } from "react";
 import { Check, Lock, RefreshCw, SkipForward, Square } from "lucide-react";
 import {
-  newSummaryDocument,
-  parseSummary,
   regenerationOrder,
-  serializeSummary,
   summaryInvolvesPrivate,
-  summaryPath,
-  summarySources,
-  ulid,
+  unlockedSummary,
+  writeSummary,
   type SummaryScope,
   type WikiNode,
 } from "@openeugenia/core";
@@ -51,7 +47,7 @@ export function SummariesView({ rootId }: { rootId?: string }) {
     [derived.tree, states, branchId],
   );
   const locked = [...states.entries()]
-    .filter(([, s]) => s.status === "locked")
+    .filter(([, s]) => s === "locked")
     .map(([id]) => derived.tree.nodes.get(id)!);
 
   /** Generates the description of the next node in the queue, with the up-to-date wiki. */
@@ -96,24 +92,12 @@ export function SummariesView({ rootId }: { rootId?: string }) {
 
   const accept = async (): Promise<void> => {
     if (!draft) return;
-    const { workspace, derived: current, stage } = useWiki.getState();
-    if (!workspace || !current) return;
-    const node = current.tree.nodes.get(draft.node.id) ?? draft.node;
-    const path = summaryPath(node, draft.scope);
-    const existing = current.summaries.get(path);
-    const doc = newSummaryDocument({
-      id: existing?.fields.id || ulid(),
-      scope: draft.scope,
-      body: draft.text,
-      sources: summarySources(current.tree, node, draft.scope),
-      model: draft.model,
-      locked: draft.locked,
-    });
-    await stage(
-      [{ op: "write", path, content: serializeSummary(doc) }],
-      `Description of "${node.title}"`,
-    );
-    setAccepted((list) => [...list, path]);
+    const { workspace, stage } = useWiki.getState();
+    if (!workspace) return;
+    const { node, scope, text, model, locked } = draft;
+    const changes = await writeSummary(workspace, node.id, scope, { body: text, model, locked });
+    await stage(changes, `Description of "${node.title}"`);
+    setAccepted((list) => [...list, ...changes.map((c) => c.path)]);
     // The queue is already ordered from the deepest to the root: the next parents will be
     // generated with the fingerprint of this new description.
     void generate(queue);
@@ -316,14 +300,14 @@ export function SummariesView({ rootId }: { rootId?: string }) {
                       onClick={() => {
                         const { workspace, stage } = useWiki.getState();
                         if (!workspace) return;
-                        void workspace.readText(file.path).then((text) => {
-                          const doc = parseSummary(text);
-                          doc.fields.locked = false;
-                          return stage(
-                            [{ op: "write", path: file.path, content: serializeSummary(doc) }],
-                            `Unlock the description of "${node.title}"`,
+                        void workspace
+                          .readText(file.path)
+                          .then((text) =>
+                            stage(
+                              [{ op: "write", path: file.path, content: unlockedSummary(text) }],
+                              `Unlock the description of "${node.title}"`,
+                            ),
                           );
-                        });
                       }}
                     >
                       Unlock

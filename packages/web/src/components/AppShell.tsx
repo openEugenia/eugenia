@@ -395,7 +395,7 @@ export function AppShell({ children, currentId }: { children: ReactNode; current
   const owner = workspace.mode === "owner";
   const staleCount = owner
     ? [...derived.summaryStates.private.values(), ...derived.summaryStates.public.values()].filter(
-        (s) => s.status === "stale" || s.status === "missing",
+        (s) => s === "stale" || s === "missing",
       ).length
     : 0;
 

@@ -1,11 +1,9 @@
 /**
  * `eugenia embed`: computes the missing or stale embeddings, for the app's search by meaning
- * across the common hierarchy: pages (`_embedding.json` next to each `index.md`), discussions
- * (`<discussions>/_embeddings/`) and the sections of the source indexes
- * (`_tree.embeddings.json`). They are never published.
+ * across the common hierarchy: pages, sections of the source indexes and messages of the
+ * discussions. Each has its `_embedding.json`, never published.
  */
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { resolve } from "node:path";
 import {
   buildHierarchy,
   descendants,
@@ -88,8 +86,8 @@ export async function embedCommand(options: EmbedOptions, log: Logger): Promise<
     : [...tree.nodes.values()];
   const discussions = [...wiki.discussions]
     .filter(([path]) => !branch || discussionInBranch(tree, hierarchy, branch.id, path))
-    .map(([path, meta]) => ({ path, meta }));
-  const items = await vectorItems(wiki.view, model, { nodes: pages, discussions });
+    .map(([path]) => path);
+  const items = await vectorItems(wiki, model, { nodes: pages, discussions });
   let plan = items.filter((e) => options.force || e.status !== "current");
   const privateCount = plan.filter((e) => !e.isPublic).length;
   if (!local && privateCount > 0) {
@@ -112,14 +110,13 @@ export async function embedCommand(options: EmbedOptions, log: Logger): Promise<
   const count = (kind: string): number => plan.filter((e) => e.kind === kind).length;
   log.info(
     bold(
-      `${plan.length} embedding(s) to compute with ${label} (${model}): ${count("page")} page(s), ${count("discussion")} discussion(s), ${count("section")} section(s) of source indexes; ${current} current.`,
+      `${plan.length} embedding(s) to compute with ${label} (${model}): ${count("page")} page(s), ${count("discussion")} message(s) of discussions, ${count("section")} section(s) of source indexes; ${current} current.`,
     ),
   );
   if (plan.length === 0) return 0;
   if (options.dryRun) {
     for (const e of plan) {
-      const what = e.kind === "section" ? `${e.file} [${e.sectionKey}]` : e.file;
-      log.info(`  ${e.status === "missing" ? "new" : "redo"} ${what}`);
+      log.info(`  ${e.status === "missing" ? "new" : "redo"} ${wiki.repository.get(e.id)!.path}`);
     }
     return 0;
   }
@@ -136,14 +133,10 @@ export async function embedCommand(options: EmbedOptions, log: Logger): Promise<
     throw error;
   }
   const computed = new Map(plan.map((e, i) => [e.id, vectors[i]!]));
-  const changes = embeddingChanges(items, computed, model);
-  for (const change of changes) {
-    if (change.op !== "write") continue;
-    await mkdir(dirname(join(wiki.dir, change.path)), { recursive: true });
-    await writeFile(join(wiki.dir, change.path), change.content);
-    log.info(`  ${green("written")} ${change.path}`);
-  }
-  log.info(bold(`${plan.length} embedding(s) written in ${changes.length} file(s).`));
+  const changes = await embeddingChanges(wiki, items, computed, model);
+  await wiki.apply(changes);
+  for (const { path } of changes) log.info(`  ${green("written")} ${path}`);
+  log.info(bold(`${changes.length} embedding(s) written.`));
   log.info(dim("Commit them: the app's search by meaning uses them."));
   return 0;
 }

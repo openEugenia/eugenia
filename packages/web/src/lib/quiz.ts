@@ -5,17 +5,17 @@
  * day and per knowledge item), saved to the repository with the other discussions.
  */
 import {
-  discussionEntries,
   knowledgeOf,
   learningTargets,
   newDiscussionDocument,
   newDiscussionPath,
-  parseDiscussion,
+  newMessage,
   parseFlashcardBody,
   parseKnowledgeBody,
   parsePage,
-  writeDiscussion,
-  type DiscussionDocument,
+  readDiscussion,
+  saveDiscussion,
+  type DiscussionMessage,
   type WikiNode,
 } from "@openeugenia/core";
 import { evaluateAnswer } from "@openeugenia/ai";
@@ -27,8 +27,6 @@ export interface CardContent {
   question: string;
   answer: string;
 }
-
-const now = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 
 /** Question and answer of the flashcard, statement of the knowledge it tests (its parent page). */
 export async function loadCard(card: WikiNode): Promise<CardContent> {
@@ -98,50 +96,46 @@ export async function recordAnswer(
   if (!workspace || !derived) return;
   const knowledge = knowledgeOf(workspace.tree, card) ?? card;
   const title = `Quiz — ${knowledge.title}`;
-  const today = now().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
   const existing = derived.discussions.find(
     (d) =>
       d.meta.kind === "quiz" &&
-      d.meta.scope_node === knowledge.id &&
+      d.meta.about === knowledge.id &&
       d.meta.title === title &&
       d.meta.created?.slice(0, 10) === today,
   );
-  let doc: DiscussionDocument;
-  let path: string;
-  if (existing) {
-    path = existing.path;
-    doc = parseDiscussion(await workspace.readText(path));
-  } else {
-    path = newDiscussionPath(workspace.config, title, discussionEntries(workspace));
-    doc = newDiscussionDocument({ title, kind: "quiz", scopeNode: knowledge.id });
-  }
-  const next: DiscussionDocument = {
+  const path = existing?.path ?? newDiscussionPath(workspace, title);
+  const doc = existing
+    ? readDiscussion(workspace, path)
+    : newDiscussionDocument({ title, kind: "quiz", about: knowledge.id });
+  const question = quizQuestion(card.id, content.question);
+  const messages = [question, ...quizReply(question, entry)];
+  const changes = await saveDiscussion(workspace, path, {
     ...doc,
-    fields: { ...doc.fields, updated: now() },
-    messages: [
-      ...doc.messages,
-      {
-        role: "eugenia",
-        timestamp: now(),
-        content: content.question,
-        meta: { card: card.id, role: "question" },
-      },
-      ...(entry.answer || !entry.self
-        ? [{ role: "user" as const, timestamp: now(), content: entry.answer || "(no answer)" }]
-        : []),
-      {
-        role: "eugenia",
-        timestamp: now(),
-        content: entry.feedback,
-        meta: {
-          card: card.id,
-          role: "feedback",
-          score: entry.score,
-          ...(entry.self ? { self: true } : {}),
-        },
-      },
-    ],
-  };
+    messages: [...doc.messages, ...messages],
+  });
   // Saved to the repository with the other discussions.
-  await stage([writeDiscussion(path, next)], `${title} (1 answer)`);
+  await stage(changes, `${title} (1 answer)`);
+}
+
+/** The question of a flashcard, in a quiz. */
+export function quizQuestion(card: string, question: string): DiscussionMessage {
+  return newMessage("eugenia", question, { meta: { card, role: "question" } });
+}
+
+/** What follows a question in a quiz: the answer to it, then the feedback on this answer. */
+export function quizReply(
+  question: DiscussionMessage,
+  entry: { answer: string; score: number; feedback: string; self: boolean },
+): DiscussionMessage[] {
+  const { answer, score, feedback, self } = entry;
+  const { id, card } = question.meta!;
+  // A self-assessment may come without a typed answer.
+  const answered =
+    answer || !self ? [newMessage("user", answer || "(no answer)", { parent: id! })] : [];
+  const judged = newMessage("eugenia", feedback, {
+    parent: (answered[0] ?? question).meta!.id!,
+    meta: { card: card!, role: "feedback", score, ...(self ? { self: true } : {}) },
+  });
+  return [...answered, judged];
 }

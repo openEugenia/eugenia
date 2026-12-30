@@ -360,7 +360,7 @@ function CategoryContent({ node }: { node: WikiNode }) {
       <div className="graph-card__description" aria-label="Description">
         {loading && <Spinner small label="Loading" />}
         {summary && <Markdown text={summary.body} path={file.path} />}
-        {state?.status === "stale" && <SummaryStatusBadge state={state} />}
+        {state === "stale" && <SummaryStatusBadge state={state} />}
       </div>
     );
   }
@@ -522,7 +522,7 @@ function Original({ node }: { node: WikiNode }) {
 function SourceContent({ node }: { node: WikiNode }) {
   const { owner } = useGraph();
   const record = !owner && !node.isPublic && !node.virtual;
-  const { index, loading } = useSourceIndex(record ? undefined : node);
+  const { index } = useSourceIndex(record ? undefined : node);
   const status = useIndexStatus(node, owner);
   const job = useTasks((s) => s.tasks[node.id]);
   return (
@@ -531,8 +531,6 @@ function SourceContent({ node }: { node: WikiNode }) {
         <div className="graph-card__text">
           <p>{index.root.description}</p>
         </div>
-      ) : loading ? (
-        <Spinner small label="Loading the index" />
       ) : null}
       {record && (
         <p className="muted small">

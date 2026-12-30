@@ -3,8 +3,8 @@ id: 01M6B5CJM0EDQQYQ3XR5ZN1ACK
 type: category
 title: Demo wiki
 visibility: public
-created: 2026-11-01T09:00:00Z
-updated: 2026-11-01T09:00:00Z
+created_at: 2026-11-01T09:00:00Z
+modified_at: 2026-11-01T09:00:00Z
 ---
 
 Welcome to this demo wiki. It gathers some knowledge about beliefs, astronomy and philosophy,

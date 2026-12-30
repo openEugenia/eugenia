@@ -59,7 +59,7 @@ export function WikiMenu({ onClose }: { onClose(): void }) {
   }, []);
   const stale = owner
     ? [...derived.summaryStates.private.values(), ...derived.summaryStates.public.values()].filter(
-        (s) => s.status === "stale" || s.status === "missing",
+        (s) => s === "stale" || s === "missing",
       ).length
     : 0;
   const { rootId, libraryId } = derived.tree;

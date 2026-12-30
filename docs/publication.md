@@ -90,8 +90,8 @@ repository ("Contents" write access).
 3. pushes a **single commit** whose message repeats nothing from the private repository,
    replacing the history of the public repository.
 
-Quizzes, personal files and embeddings (`_embedding.json`, `_index/_embeddings.json`,
-`discussions/_embeddings/`) are never published.
+Quizzes, personal files, embeddings (`_embedding.json`) and the knowledge proposed by the indexes
+(`_knowledge.md`) are never published.
 
 The category a source is filed in (`category`) is only published if that category is public;
 otherwise the source appears at the root of the public part.
@@ -114,26 +114,31 @@ knowledge can still cite it and readers can find the source themselves:
 ```yaml
 ---
 id: 01M6BK4140P9T3R69AH4Y8K1PA
-type: source
-kind: article
+type: reference
 title: Article on Lilith
-visibility: private      # marks the record: the content is private
-authors:
-  - Jane Doe
+kind: article
+authors: [Jane Doe]
+published_at: "2019"
 url: https://example.org/lilith
-published: "2019"
+visibility: private      # marks the record: the content is private
 ---
 ```
 
-Only these fields are published: `id`, `type`, `kind`, `title`, `authors`, `published`, `url`,
+Only these fields are published: `id`, `type`, `kind`, `title`, `authors`, `published_at`, `url`,
 `visibility: private`, and `category` if that category is public. Every other key is left out,
 as are the body and the index of the source. The citations of the
-source (`sources[].ref`), `extracted_from` and the Markdown links to it stay in the public
+source (`references`), `extracted_from` and the Markdown links to it stay in the public
 pages. The app shows such a source with a "Record only" badge. A private source whose
 frontmatter cannot be read is left out, with a warning.
 
 Do not put in the title, authors or URL of a private source anything you do not want to make
 public.
+
+## After a new version of the format
+
+The action refuses a wiki of an earlier format, and says to convert it (`eugenia migrate`, or the app:
+see [the storage format](format.md#converting-a-wiki-of-format-2)). The public repository keeps what
+was published last, which the app still reads, until the converted wiki is published.
 
 ## Public descriptions
 

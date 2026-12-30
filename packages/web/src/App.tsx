@@ -12,6 +12,7 @@ import { repoKey, repoLabel } from "./lib/repo.ts";
 import { useSettings } from "./store/settings.ts";
 import { toast } from "./store/ui.ts";
 import { useWiki } from "./store/wiki.ts";
+import { ConversionView } from "./views/ConversionView.tsx";
 import { HomeView } from "./views/HomeView.tsx";
 import { SettingsView } from "./views/SettingsView.tsx";
 import { NewWikiView, WikiRoute } from "./views/WikiRoute.tsx";
@@ -124,6 +125,12 @@ export function App() {
           </div>
           {route.name === "settings" && <SettingsView />}
         </div>
+      </div>
+    );
+  } else if (status === "outdated") {
+    content = (
+      <div className="main" style={{ height: "100%" }}>
+        {route.name === "settings" ? <SettingsView /> : <ConversionView />}
       </div>
     );
   } else if (status !== "ready" || !derived) {

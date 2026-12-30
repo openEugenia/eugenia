@@ -11,7 +11,6 @@ export type Files = Record<string, string>;
 
 export interface MemoryWiki extends LoadedWiki {
   view: WikiView;
-  readText: (path: string) => Promise<string>;
   source: Files;
 }
 
@@ -29,12 +28,7 @@ export async function memoryWiki(source: Files): Promise<MemoryWiki> {
     return content;
   };
   const loaded = await loadWiki({ files, readText });
-  return {
-    ...loaded,
-    readText,
-    source,
-    view: { config: loaded.config, tree: loaded.tree, files: loaded.files, readText },
-  };
+  return { ...loaded, source, view: loaded };
 }
 
 /** Applies changes to an in-memory set of files. */
@@ -59,11 +53,31 @@ export function applyChanges(source: Files, changes: readonly FileChange[]): Fil
   return out;
 }
 
+/** A page: a category, unless it says otherwise. */
 export function page(fields: Record<string, unknown>, body = ""): string {
-  const lines = Object.entries(fields).map(([k, v]) =>
+  const lines = Object.entries({ type: "category", ...fields }).map(([k, v]) =>
     Array.isArray(v) ? `${k}: [${v.join(", ")}]` : `${k}: ${String(v)}`,
   );
   return `---\n${lines.join("\n")}\n---\n${body ? `\n${body}\n` : ""}`;
 }
 
-export const CONFIG = "title: Test wiki\nroot: wiki/\n";
+/** A discussion: its folder, then a folder per message, in the message it answers. */
+export function discussion(
+  name: string,
+  fields: Record<string, unknown>,
+  messages: Record<string, { fields?: Record<string, unknown>; content: string }> = {},
+): Files {
+  const files: Files = {
+    [`discussions/${name}/index.md`]: page({ type: "discussion", ...fields }),
+  };
+  for (const [path, message] of Object.entries(messages)) {
+    const id = `${String(fields.id)}-${path.replaceAll("/", "-")}`;
+    files[`discussions/${name}/${path}/index.md`] = page(
+      { id, type: "message", author: "user", ...message.fields },
+      message.content,
+    );
+  }
+  return files;
+}
+
+export const CONFIG = "format: 3\ntitle: Test wiki\nroot: wiki/\n";

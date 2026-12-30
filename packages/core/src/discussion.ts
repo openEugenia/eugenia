@@ -1,28 +1,57 @@
 /**
- * Discussions: free discussions, questions about the tree, quizzes and quick notes, in the
- * discussions folder (§5.6). This module reads and writes a discussion file — its fields, then one
- * section per message —: a quiz, a saved question, a discussion of the earlier format, or the
- * index of a conversation (its messages are then one file each, see `conversation.ts`).
+ * Discussions: free discussions, questions about the tree, quizzes and quick notes. In the
+ * repository, a discussion is a node, and each of its messages is a node in the message it
+ * answers: a discussion can branch. The app reads one as a whole: its fields, then its messages.
  */
+import {
+  Discussion as MoodDiscussion,
+  Message as MoodMessage,
+  type Node,
+  type Repository,
+} from "@openeugenia/mood";
+import { Discussion, Message, Quiz } from "./classes.ts";
 import type { WikiConfig } from "./config.ts";
-import { asString, parseDocument, serializeDocument } from "./frontmatter.ts";
-import { markdownToText, truncate } from "./markdown.ts";
+import { asString } from "./frontmatter.ts";
+import type { WikiView } from "./operations.ts";
 import { parseVisibility } from "./pages.ts";
-import { joinPath } from "./paths.ts";
-import { slugify, uniqueName } from "./slug.ts";
-import { DISCUSSION_EMBEDDINGS_DIR, discussionName } from "./tree.ts";
-import { fileStamp } from "./time.ts";
-import { parseDiscussionKind, type DiscussionKind, type Visibility } from "./types.ts";
+import { changesOf } from "./repository.ts";
+import {
+  basename,
+  dirname,
+  isoTimestamp,
+  isUlid,
+  joinPath,
+  markdownToText,
+  rewriteLinksForMove,
+  truncate,
+  ulid,
+  ulidTime,
+} from "./text.ts";
+import type { DiscussionKind, FileChange, Visibility } from "./types.ts";
 
 export type DiscussionRole = "user" | "eugenia";
+
+/** What a message holds besides its text. */
+export interface MessageMeta {
+  id?: string;
+  /** The message it answers (none: it starts the discussion). */
+  parent?: string;
+  /** Elements of the wiki an answer of Eugenia relies on. */
+  based_on?: string[];
+  /** Quiz: what the message is, about which flashcard, and how good the answer was. */
+  role?: "question" | "feedback" | "summary";
+  card?: string;
+  score?: number;
+  /** The user gave the score. */
+  self?: boolean;
+}
 
 export interface DiscussionMessage {
   role: DiscussionRole;
   /** ISO 8601 timestamp. */
   timestamp: string;
   content: string;
-  /** Metadata carried by an HTML comment (`<!-- eugenia: {...} -->`). */
-  meta?: Record<string, unknown>;
+  meta?: MessageMeta;
 }
 
 export interface DiscussionFields {
@@ -30,10 +59,10 @@ export interface DiscussionFields {
   title: string;
   /** Discussion kind; absent for a free discussion. */
   kind?: Exclude<DiscussionKind, "discussion">;
-  /** Page the discussion started from. */
+  /** Page the discussion is about: the category being quizzed, the branch of a question. */
   about?: string;
-  /** Scope: category being quizzed (quiz) or branch of a question. */
-  scope_node?: string;
+  /** What Eugenia reads, if it is not the page it is about. */
+  scope?: string;
   visibility?: Visibility;
   created?: string;
   updated?: string;
@@ -41,136 +70,266 @@ export interface DiscussionFields {
 
 export interface DiscussionDocument {
   fields: DiscussionFields;
-  extra: Record<string, unknown>;
   messages: DiscussionMessage[];
   error?: string;
 }
 
-const HEADER_RE = /^##\s+(user|eugenia)\s+[·•|—–-]\s+(\S+)\s*$/i;
-const ESCAPED_HEADER_RE = /^\\(##\s+(?:user|eugenia)\s+[·•|—–-]\s+\S+\s*)$/i;
-const META_RE = /^\s*<!--\s*eugenia:\s*([\s\S]*?)\s*-->\s*$/;
-const KNOWN_KEYS = new Set([
-  "id",
-  "type",
-  "kind",
-  "title",
-  "about",
-  "scope_node",
-  "visibility",
-  "created",
-  "updated",
-]);
+// ---------------------------------------------------------------------------
+// Reading
+// ---------------------------------------------------------------------------
 
-export function parseDiscussion(text: string): DiscussionDocument {
-  const parsed = parseDocument(text);
-  const d = parsed.data;
-  const fields: DiscussionFields = {
-    id: asString(d.id)?.trim() ?? "",
-    title: asString(d.title)?.trim() ?? "",
-  };
-  const kind = parseDiscussionKind(d.kind);
-  if (kind !== "discussion") fields.kind = kind;
-  const about = asString(d.about);
-  if (about) fields.about = about;
-  const scopeNode = asString(d.scope_node);
-  if (scopeNode) fields.scope_node = scopeNode;
-  const visibility = parseVisibility(d.visibility);
-  if (visibility) fields.visibility = visibility;
-  const created = asString(d.created);
-  if (created) fields.created = created;
-  const updated = asString(d.updated);
-  if (updated) fields.updated = updated;
-  const extra: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(d)) if (!KNOWN_KEYS.has(key)) extra[key] = value;
+const indexOf = (node: Node): string => joinPath(node.path, "index.md");
+const noMove = (): undefined => undefined;
 
-  const messages: DiscussionMessage[] = [];
-  let current: { role: DiscussionRole; timestamp: string; lines: string[] } | null = null;
-  const flush = (): void => {
-    if (!current) return;
-    const lines = [...current.lines];
-    while (lines.length > 0 && lines[0]!.trim() === "") lines.shift();
-    let meta: Record<string, unknown> | undefined;
-    const metaMatch = lines.length > 0 ? META_RE.exec(lines[0]!) : null;
-    if (metaMatch) {
-      try {
-        const value: unknown = JSON.parse(metaMatch[1]!);
-        if (value && typeof value === "object" && !Array.isArray(value)) {
-          meta = value as Record<string, unknown>;
-          lines.shift();
-        }
-      } catch {
-        // unreadable comment: kept in the content
-      }
-    }
-    const message: DiscussionMessage = {
-      role: current.role,
-      timestamp: current.timestamp,
-      content: lines
-        .map((l) => l.replace(ESCAPED_HEADER_RE, "$1"))
-        .join("\n")
-        .trim(),
-    };
-    if (meta) message.meta = meta;
-    messages.push(message);
-  };
-  for (const line of parsed.body.split(/\r?\n/)) {
-    const header = HEADER_RE.exec(line);
-    if (header) {
-      flush();
-      current = {
-        role: header[1]!.toLowerCase() as DiscussionRole,
-        timestamp: header[2]!,
-        lines: [],
-      };
-    } else if (current) {
-      current.lines.push(line);
-    }
+/** Links are written from the folder of the message, and read from the one of the discussion. */
+function withLinks(content: string, from: string, to: string): string {
+  return content.includes("](") || content.includes("]:")
+    ? rewriteLinksForMove(content, from, to, noMove)
+    : content;
+}
+
+function readMessage(message: MoodMessage, discussion: MoodDiscussion): DiscussionMessage {
+  const { created_at = "", based_on } = message.attributes;
+  const meta: MessageMeta = { id: message.id };
+  if (message.parent instanceof MoodMessage) meta.parent = message.parent.id;
+  if (Array.isArray(based_on)) meta.based_on = based_on;
+  if (message instanceof Message) {
+    const { kind, flashcard, score, self_assessed } = message.attributes;
+    if (kind) meta.role = kind;
+    if (flashcard) meta.card = flashcard;
+    if (score !== undefined) meta.score = score;
+    if (self_assessed) meta.self = true;
   }
-  flush();
-  const doc: DiscussionDocument = { fields, extra, messages };
-  if (parsed.error) doc.error = parsed.error;
-  return doc;
+  return {
+    role: message.author === "ai" ? "eugenia" : "user",
+    timestamp: String(created_at),
+    content: withLinks(message.content, indexOf(message), indexOf(discussion)),
+    meta,
+  };
 }
 
-export function serializeDiscussion(doc: DiscussionDocument): string {
-  const data: Record<string, unknown> = { ...doc.extra };
-  const f = doc.fields;
-  data.id = f.id;
-  data.type = "discussion";
-  data.kind = f.kind;
-  data.title = f.title;
-  data.about = f.about;
-  data.scope_node = f.scope_node;
-  data.visibility = f.visibility;
-  data.created = f.created;
-  data.updated = f.updated;
-  const body = doc.messages
-    .map((m) => {
-      const lines = [`## ${m.role} · ${m.timestamp}`];
-      if (m.meta && Object.keys(m.meta).length > 0) {
-        lines.push(`<!-- eugenia: ${formatMeta(m.meta)} -->`);
+/** When a message was written: its identifier tells it to the millisecond. */
+function writtenAt(message: DiscussionMessage): number {
+  const id = message.meta?.id;
+  return isUlid(id) ? ulidTime(id) : Date.parse(message.timestamp) || 0;
+}
+
+/**
+ * A discussion read whole. The messages of a quiz follow one another question by question; the
+ * others are in the order they were written.
+ */
+export function discussionDocument(node: MoodDiscussion): DiscussionDocument {
+  const data = node.frontmatter;
+  const fields: DiscussionFields = { id: node.id, title: asString(data.title)?.trim() ?? "" };
+  if (node instanceof Quiz) fields.kind = "quiz";
+  else if (data.kind === "question" || data.kind === "note") fields.kind = data.kind;
+  const optional = {
+    about: asString(data.about),
+    scope: asString(data.scope),
+    visibility: parseVisibility(data.visibility),
+    created: asString(data.created_at),
+    updated: asString(data.modified_at),
+  };
+  Object.assign(fields, Object.fromEntries(Object.entries(optional).filter(([, v]) => v)));
+  const messages = node
+    .tree()
+    .filter((n) => n instanceof MoodMessage)
+    .map((message) => readMessage(message, node));
+  if (fields.kind !== "quiz") messages.sort((a, b) => writtenAt(a) - writtenAt(b));
+  return { fields, messages, ...(node.unreadable ? { error: node.unreadable } : {}) };
+}
+
+/** The discussion at a path (its `index.md`). */
+export function readDiscussion(view: { repository: Repository }, path: string): DiscussionDocument {
+  const node = view.repository.at(path);
+  if (!(node instanceof MoodDiscussion)) throw new Error(`No discussion at "${path}".`);
+  return discussionDocument(node);
+}
+
+// ---------------------------------------------------------------------------
+// Writing
+// ---------------------------------------------------------------------------
+
+export function newDiscussionDocument(input: {
+  title: string;
+  about?: string;
+  kind?: DiscussionKind;
+  scope?: string;
+  now?: Date;
+}): DiscussionDocument {
+  const now = isoTimestamp(input.now);
+  const fields: DiscussionFields = {
+    id: ulid(input.now?.getTime()),
+    title: input.title,
+    // A discussion is personal: private by default.
+    visibility: "private",
+    created: now,
+    updated: now,
+  };
+  if (input.kind && input.kind !== "discussion") fields.kind = input.kind;
+  if (input.about) fields.about = input.about;
+  if (input.scope) fields.scope = input.scope;
+  return { fields, messages: [] };
+}
+
+/** Path of a new discussion: `<discussions>/<date>-<time>-<title>/index.md` (UTC). */
+export function newDiscussionPath(
+  view: { config: Pick<WikiConfig, "discussions">; files: ReadonlyMap<string, unknown> },
+  title: string,
+  date: Date = new Date(),
+): string {
+  const { discussions } = view.config;
+  const taken = new Set<string>();
+  for (const path of view.files.keys())
+    if (path.startsWith(`${discussions}/`))
+      taken.add(
+        path
+          .slice(discussions.length + 1)
+          .split("/")[0]!
+          .toLowerCase(),
+      );
+  return joinPath(discussions, Discussion.folder_name(title, taken, date), "index.md");
+}
+
+const attributesOfMessage = (
+  message: DiscussionMessage,
+): Partial<Omit<Message["attributes"], "id">> => ({
+  based_on: message.meta?.based_on?.length ? message.meta.based_on : undefined,
+  kind: message.meta?.role,
+  flashcard: message.meta?.card,
+  score: message.meta?.score,
+  self_assessed: message.meta?.self ? true : undefined,
+});
+
+/**
+ * Writes a discussion: a new one at `path`, or the new messages of the one that is there. Each
+ * message goes in the one it answers. The links of the messages are relative to `path`.
+ */
+export function saveDiscussion(
+  view: WikiView,
+  path: string,
+  doc: DiscussionDocument,
+): Promise<FileChange[]> {
+  const { repository, tree } = view;
+  // Each message has the date it was written.
+  const clock = { now: new Date(doc.fields.created ?? Date.now()) };
+  return changesOf(
+    repository,
+    () => {
+      const { id, title, kind, about = tree.rootId, scope, visibility } = doc.fields;
+      const asks = [...new Set(doc.messages.flatMap((m) => m.meta?.card ?? []))];
+      const own = kind === "quiz" ? { asks: asks.length > 0 ? asks : undefined } : { scope };
+      let discussion = repository.at(path);
+      if (!discussion) {
+        const place = { id, folder: dirname(dirname(path)), name: basename(dirname(path)) };
+        const known = { title, about, ...(visibility ? { visibility } : {}) };
+        discussion =
+          kind === "quiz"
+            ? repository.add(Quiz, { ...known, ...own }, place)
+            : repository.add(Discussion, { ...known, ...own, ...(kind ? { kind } : {}) }, place);
+      } else if (!(discussion instanceof MoodDiscussion)) {
+        throw new Error(`"${path}" is not a discussion.`);
       }
-      const content = m.content
-        .split("\n")
-        .map((l) => (HEADER_RE.test(l) ? `\\${l}` : l))
-        .join("\n")
-        .trim();
-      if (content) lines.push(content);
-      return lines.join("\n");
-    })
-    .join("\n\n");
-  return serializeDocument(data, body);
+      const known = new Map(discussion.tree().map((n) => [n.id, n]));
+      for (const message of threadOf(doc)) {
+        clock.now = new Date(Date.parse(message.timestamp) || Date.now());
+        const attributes = attributesOfMessage(message);
+        const before = known.get(message.id);
+        let node = before;
+        if (!node) {
+          const parent = (message.parent && known.get(message.parent)) || discussion;
+          const author = message.role === "eugenia" ? "ai" : "user";
+          const given = Object.entries(attributes).filter(([, value]) => value !== undefined);
+          node = parent.add(Message, { author, ...Object.fromEntries(given) }, { id: message.id });
+          known.set(message.id, node);
+        }
+        const content = withLinks(message.content, path, indexOf(node));
+        if (!before || before.content.trim() !== content.trim()) node.write(content);
+      }
+      const before = discussion.attributes as Record<string, unknown>;
+      const after = { title, about, visibility, ...own };
+      const changed = Object.entries(after).filter(
+        ([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key]),
+      );
+      if (changed.length > 0) discussion.update(Object.fromEntries(changed));
+    },
+    () => clock.now,
+  );
 }
 
-/** Single-line JSON, spaced as in the specification: `{"card": "…", "score": 0.3}`. */
-export function formatMeta(meta: Record<string, unknown>): string {
-  const body = Object.entries(meta)
-    .filter(([, v]) => v !== undefined)
-    .map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`)
-    .join(", ");
-  // `--` is not allowed in an HTML comment.
-  return `{${body}}`.replace(/--/g, "\\u002d\\u002d");
+// ---------------------------------------------------------------------------
+// The messages as a tree
+// ---------------------------------------------------------------------------
+
+/** A message in the tree of its discussion: its identifier, the one it answers (null: none). */
+export interface ThreadMessage extends DiscussionMessage {
+  id: string;
+  parent: string | null;
 }
+
+/**
+ * The messages of a discussion as a tree: each with its identifier and the message it answers
+ * (null, or an unknown one: it starts the discussion, under its page).
+ */
+export function threadOf(doc: Pick<DiscussionDocument, "messages">): ThreadMessage[] {
+  const out: ThreadMessage[] = [];
+  const known = new Set<string>();
+  for (const message of doc.messages) {
+    const { id = ulid(), parent } = message.meta ?? {};
+    out.push({ ...message, id, parent: parent && known.has(parent) ? parent : null });
+    known.add(id);
+  }
+  return out;
+}
+
+/** From the first message down to this one: what Eugenia reads when she answers it. */
+export function branchOf(thread: readonly ThreadMessage[], id: string): ThreadMessage[] {
+  const byId = new Map(thread.map((m) => [m.id, m]));
+  const branch: ThreadMessage[] = [];
+  for (let at = byId.get(id); at; at = at.parent ? byId.get(at.parent) : undefined) {
+    if (branch.includes(at)) break;
+    branch.push(at);
+  }
+  return branch.reverse();
+}
+
+/** The last message of the newest branch below this one (none: from the start of the discussion). */
+export function latestOf(
+  thread: readonly ThreadMessage[],
+  from: string | null = null,
+): ThreadMessage | undefined {
+  let at = from ? thread.find((m) => m.id === from) : undefined;
+  for (let i = 0; i <= thread.length; i++) {
+    const answers = thread.filter((m) => m.parent === (at?.id ?? null));
+    const next = answers.at(-1);
+    if (!next) break;
+    at = next;
+  }
+  return at;
+}
+
+/** A new message: its identifier, the one it answers. */
+export function newMessage(
+  role: DiscussionRole,
+  content: string,
+  options: { parent?: string | null; meta?: MessageMeta; now?: Date } = {},
+): DiscussionMessage {
+  const now = options.now ?? new Date();
+  return {
+    role,
+    timestamp: isoTimestamp(now),
+    content,
+    meta: {
+      id: ulid(now.getTime()),
+      ...(options.parent ? { parent: options.parent } : {}),
+      ...options.meta,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Quizzes
+// ---------------------------------------------------------------------------
 
 /** Evaluation recorded in a quiz: the review trace of a flashcard. */
 export interface QuizEvent {
@@ -221,19 +380,6 @@ export function quizEvents(doc: DiscussionDocument, source?: string): QuizEvent[
   return events;
 }
 
-/** Path of a new discussion: `<discussions>/<date>-<time>-<title>.md` (UTC). */
-export function newDiscussionPath(
-  config: Pick<WikiConfig, "discussions">,
-  title: string,
-  existing: ReadonlySet<string>,
-  date: Date = new Date(),
-): string {
-  const slug = slugify(title, 40);
-  const base = slug ? `${fileStamp(date)}-${slug}` : fileStamp(date);
-  const taken = new Set([...existing].map((p) => p.replace(/\.md$/, "")));
-  return joinPath(config.discussions, `${uniqueName(base, taken)}.md`);
-}
-
 // ---------------------------------------------------------------------------
 // Metadata (list of discussions, attachment to pages)
 // ---------------------------------------------------------------------------
@@ -243,7 +389,7 @@ export interface DiscussionMeta {
   kind: DiscussionKind;
   title: string;
   about?: string;
-  scope_node?: string;
+  scope?: string;
   visibility?: Visibility;
   created?: string;
   updated?: string;
@@ -256,11 +402,6 @@ export interface DiscussionMeta {
 
 export const DISCUSSION_PREVIEW_LENGTH = 160;
 
-export function discussionMeta(text: string): DiscussionMeta {
-  return discussionMetaOf(parseDiscussion(text));
-}
-
-/** The metadata of a discussion read whole (a conversation: its index and its messages). */
 export function discussionMetaOf(doc: DiscussionDocument): DiscussionMeta {
   const f = doc.fields;
   const meta: DiscussionMeta = {
@@ -270,7 +411,7 @@ export function discussionMetaOf(doc: DiscussionDocument): DiscussionMeta {
     messages: doc.messages.length,
   };
   if (f.about) meta.about = f.about;
-  if (f.scope_node) meta.scope_node = f.scope_node;
+  if (f.scope) meta.scope = f.scope;
   if (f.visibility) meta.visibility = f.visibility;
   if (f.created) meta.created = f.created;
   if (f.updated) meta.updated = f.updated;
@@ -281,9 +422,9 @@ export function discussionMetaOf(doc: DiscussionDocument): DiscussionMeta {
   return meta;
 }
 
-/** Pages a discussion is attached to (originating page, scope). */
-export function discussionNodes(meta: Pick<DiscussionMeta, "about" | "scope_node">): string[] {
-  return [...new Set([meta.about, meta.scope_node].filter((id): id is string => Boolean(id)))];
+/** Pages a discussion is attached to: the one it is about, and what Eugenia reads. */
+export function discussionNodes(meta: Pick<DiscussionMeta, "about" | "scope">): string[] {
+  return [...new Set([meta.about, meta.scope].filter((id): id is string => Boolean(id)))];
 }
 
 export const DISCUSSION_KIND_LABELS: Record<DiscussionKind, string> = {
@@ -294,7 +435,7 @@ export const DISCUSSION_KIND_LABELS: Record<DiscussionKind, string> = {
 };
 
 /**
- * Text of a discussion for Eugenia and for its embedding: the title, then the messages in plain
+ * Text of a discussion for Eugenia: the title, then the messages in plain
  * text (summaries included), each with its author.
  */
 export function discussionText(doc: DiscussionDocument): string {
@@ -302,12 +443,4 @@ export function discussionText(doc: DiscussionDocument): string {
     .filter((m) => m.content.trim() !== "")
     .map((m) => `${m.role === "user" ? "User" : "Eugenia"}: ${markdownToText(m.content)}`);
   return [doc.fields.title, ...lines].filter(Boolean).join("\n\n").trim();
-}
-
-/** Path of the embedding of a discussion: `<discussions>/_embeddings/<name>.json`. */
-export function discussionEmbeddingPath(
-  config: Pick<WikiConfig, "discussions">,
-  path: string,
-): string {
-  return joinPath(config.discussions, DISCUSSION_EMBEDDINGS_DIR, `${discussionName(path)}.json`);
 }

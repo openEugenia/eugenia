@@ -75,19 +75,19 @@ describe("quiz replay", async () => {
       id: "A",
       type: "flashcard",
       title: "A",
-      created: "2026-11-01T09:00:00Z",
+      created_at: "2026-11-01T09:00:00Z",
     }),
     "wiki/philo/b/index.md": page({
       id: "B",
       type: "flashcard",
       title: "B",
-      created: "2026-11-01T09:00:00Z",
+      created_at: "2026-11-01T09:00:00Z",
     }),
     "wiki/philo/c/index.md": page({
       id: "C",
       type: "flashcard",
       title: "C",
-      created: "2026-11-01T09:00:00Z",
+      created_at: "2026-11-01T09:00:00Z",
     }),
   });
   const events: QuizEvent[] = [

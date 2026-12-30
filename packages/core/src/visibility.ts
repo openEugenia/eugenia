@@ -1,4 +1,4 @@
-/** Public / private visibility rules (§6.2). */
+/** Public / private visibility rules. */
 import { ancestors, descendants, getNode, type WikiNode, type WikiTree } from "./tree.ts";
 import type { Visibility } from "./types.ts";
 
@@ -54,10 +54,8 @@ function assignmentsFor(
     effective.set(node.id, value);
     for (const childId of node.childIds) visit(tree.nodes.get(childId)!, value);
   };
-  for (const rootId of [tree.rootId, tree.libraryId]) {
-    const root = getNode(tree, rootId);
-    visit(root, root.declaredVisibility ?? tree.config.default_visibility);
-  }
+  // (A node is private unless it, or a node above it, says otherwise.)
+  for (const rootId of [tree.rootId, tree.libraryId]) visit(getNode(tree, rootId), "private");
   return writes;
 }
 

@@ -45,8 +45,6 @@ import { href, navigate } from "../lib/router.ts";
 import { errorMessage, toast } from "../store/ui.ts";
 import { useWiki } from "../store/wiki.ts";
 
-const now = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-
 /** Elements of the wiki an answer of Eugenia is based on. */
 function BasedOn({ ids }: { ids: string[] }) {
   const derived = useDerived();
@@ -83,7 +81,7 @@ export function DiscussionView({
   const [loadError, setLoadError] = useState<string | null>(null);
   const kind: DiscussionKind =
     doc?.fields.kind ?? (path ? "discussion" : (newKind ?? "discussion"));
-  const aboutId = doc ? (doc.fields.about ?? doc.fields.scope_node) : about;
+  const aboutId = doc ? doc.fields.about : about;
   const node = aboutId ? derived.tree.nodes.get(aboutId) : undefined;
   const page = useText(node && !node.virtual ? node.indexPath : undefined);
   const [filePath, setFilePath] = useState<string | undefined>(path);
@@ -96,22 +94,15 @@ export function DiscussionView({
   const abort = useRef<AbortController | null>(null);
   const latest = useReveal<HTMLDivElement>();
 
-  // An existing discussion, read whole (a conversation: its index and its message files).
+  // An existing discussion, read whole.
   useEffect(() => {
     const workspace = useWiki.getState().workspace;
     if (!path || doc || !workspace) return;
-    let cancelled = false;
-    readDiscussion(workspace, path).then(
-      (read) => {
-        if (!cancelled) setDoc(read);
-      },
-      (error: unknown) => {
-        if (!cancelled) setLoadError(errorMessage(error));
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
+    try {
+      setDoc(readDiscussion(workspace, path));
+    } catch (error) {
+      setLoadError(errorMessage(error));
+    }
   }, [path, doc]);
 
   // Opened from the input of a card of the graph: its message is sent at once, once the

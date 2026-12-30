@@ -93,21 +93,14 @@ export function TasksView() {
   useEffect(() => {
     if (!workspace) return;
     let cancelled = false;
-    const files = sources.flatMap((s) => {
-      const page = derived.files.get(s.indexPath);
-      return [...(page ? [page] : []), ...(s.sourceIndex?.root ? [s.sourceIndex.root] : [])];
-    });
-    void workspace
-      .prefetch(files)
-      .then(() => Promise.all(sources.map((s) => sourceIndexState(workspace, s))))
-      .then(
-        (list) => !cancelled && setStates(new Map(list.map((st) => [st.node.id, st]))),
-        () => !cancelled && setStates(new Map()),
-      );
+    Promise.all(sources.map((s) => sourceIndexState(workspace, s))).then(
+      (list) => !cancelled && setStates(new Map(list.map((st) => [st.node.id, st]))),
+      () => !cancelled && setStates(new Map()),
+    );
     return () => {
       cancelled = true;
     };
-  }, [workspace, sources, derived.files, version]);
+  }, [workspace, sources, version]);
 
   if (!owner) {
     return (

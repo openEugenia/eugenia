@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   parseDocument,
-  serializeDocument,
+  stringifyYaml,
   parseConfig,
   serializeConfig,
   serializePublicConfig,
@@ -10,9 +10,8 @@ import {
 describe("frontmatter", () => {
   it("reads the frontmatter and the body", () => {
     const doc = parseDocument("---\nid: 01AB\ntitle: Lilith\ntags: [a, b]\n---\n\nText\n");
-    expect(doc.hasFrontmatter).toBe(true);
     expect(doc.data).toEqual({ id: "01AB", title: "Lilith", tags: ["a", "b"] });
-    expect(doc.body).toBe("Text\n");
+    expect(doc.body).toBe("Text");
   });
 
   it("keeps ISO dates as strings", () => {
@@ -32,29 +31,13 @@ describe("frontmatter", () => {
 
   it("without a frontmatter, everything is body", () => {
     const doc = parseDocument("# Title\n");
-    expect(doc.hasFrontmatter).toBe(false);
-    expect(doc.body).toBe("# Title\n");
+    expect(doc.data).toEqual({});
+    expect(doc.body).toBe("# Title");
   });
 
-  it("writes keys in order and omits empty values", () => {
-    const text = serializeDocument(
-      {
-        custom: 1,
-        title: "Lilith",
-        id: "01AB",
-        tags: ["x", "y"],
-        sources: [],
-        visibility: undefined,
-      },
-      "\n\nBody",
-    );
-    expect(text).toBe("---\nid: 01AB\ntitle: Lilith\ntags: [x, y]\ncustom: 1\n---\n\nBody\n");
-  });
-
-  it("quotes ambiguous strings", () => {
-    const text = serializeDocument({ id: "1234567", title: "a: b" }, "");
-    const back = parseDocument(text);
-    expect(back.data).toEqual({ id: "1234567", title: "a: b" });
+  it("writes YAML that reads back the same", () => {
+    const data = { id: "1234567", title: "a: b", tags: ["x", "y"] };
+    expect(parseDocument(`---\n${stringifyYaml(data)}---\n`).data).toEqual(data);
   });
 });
 
@@ -69,7 +52,7 @@ describe("configuration", () => {
 
   it("reads and normalizes the configuration", () => {
     const { config } = parseConfig(
-      "title: My wiki\nroot: notes/wiki/\nprivate_repo: alice/wiki\nmastery:\n  decay_rate: 0.1\nother: 3\n",
+      "format: 3\ntitle: My wiki\nroot: notes/wiki/\nprivate_repo: alice/wiki\nmastery:\n  decay_rate: 0.1\nother: 3\n",
     );
     expect(config.root).toBe("notes/wiki");
     expect(config.private_repo).toBe("alice/wiki");

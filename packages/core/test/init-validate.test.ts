@@ -6,7 +6,7 @@ import {
   scaffoldWiki,
   validateWiki,
 } from "../src/index.ts";
-import { memoryWiki, page } from "./helpers.ts";
+import { discussion, memoryWiki, page } from "./helpers.ts";
 
 describe("initialization", () => {
   const files = Object.fromEntries(
@@ -21,7 +21,8 @@ describe("initialization", () => {
   it("creates the configuration, the root, the default categories and the workflow", () => {
     expect(files[".notes/config.yml"]).toContain("private_repo: alice/wiki");
     expect(Object.keys(files).filter((p) => p.endsWith("/index.md")).length).toBe(
-      1 + DEFAULT_CATEGORIES.length,
+      // The root of the wiki, its categories, the library.
+      2 + DEFAULT_CATEGORIES.length,
     );
     expect(files["wiki/religion-and-beliefs/index.md"]).toContain("title: Religion and beliefs");
     expect(files["wiki/economy-and-finance/index.md"]).toContain("visibility: private");
@@ -30,9 +31,8 @@ describe("initialization", () => {
 
   it("produces a valid wiki", async () => {
     const wiki = await memoryWiki(files);
-    const problems = await validateWiki(wiki.view, wiki.configProblems);
+    const problems = validateWiki(wiki.view, wiki.configProblems);
     expect(problems).toEqual([]);
-    // The root, the default categories and the (virtual) library root.
     expect(wiki.tree.nodes.size).toBe(2 + DEFAULT_CATEGORIES.length);
     expect(files[".notes/config.yml"]).toContain("library: library/");
     expect(files[".notes/config.yml"]).toContain("discussions: discussions/");
@@ -49,32 +49,37 @@ describe("initialization", () => {
 describe("validation", () => {
   it("reports incomplete flashcards, broken links and missing personal files", async () => {
     const wiki = await memoryWiki({
-      ".notes/config.yml": "root: wiki\ndefault_visibility: nope\n",
+      ".notes/config.yml": "format: 3\nroot: wiki\ndefault_visibility: nope\n",
       "wiki/index.md": page({ id: "R", title: "R" }, "[Lost](absent/index.md)"),
       "wiki/k/index.md": page({ id: "K", type: "knowledge", title: "Fact" }, "").replace(
         "title: Fact\n",
-        "title: Fact\nsources:\n  - ref: UNKNOWN\n  - ref: R\n",
+        "title: Fact\nreferences:\n  - UNKNOWN\n  - reference: R\n",
       ),
       "wiki/k/c/index.md": page({ id: "C", type: "flashcard", title: "Card" }, "## Question\nX"),
       "library/book/index.md": page({
         id: "L",
-        type: "source",
+        type: "reference",
         title: "Book",
         file: "missing.pdf",
       }),
-      "discussions/2026-01-01-1000-x.md": "---\nid: D\ntype: discussion\nabout: ABSENT\n---\n",
+      ...discussion("2026-01-01-1000-x", { id: "D", title: "X", about: "ABSENT" }),
+      "discussions/lost.md": "Not read.",
     });
-    const problems = await validateWiki(wiki.view, wiki.configProblems);
-    expect(problems.map((p) => p.code).sort()).toEqual([
-      "broken-link",
-      "discussion-unknown-node",
-      "flashcard-incomplete",
-      "invalid-config",
-      "knowledge-empty",
-      "missing-source-file",
-      "not-a-source",
-      "unknown-source",
+    const problems = validateWiki(wiki.view, wiki.configProblems);
+    expect(problems.map((p) => `${p.code} ${p.level} ${p.nodeId ?? ""}`.trim()).sort()).toEqual([
+      "broken-link warning R",
+      "broken-rule warning C",
+      "broken-rule warning K",
+      "invalid-config error",
+      "missing-source-file warning L",
+      "stray-file warning",
+      "unknown-node warning D",
+      "unknown-node warning K",
+      "wrong-class warning K",
     ]);
     expect(hasErrors(problems)).toBe(true);
+    expect(validateWiki(wiki.view, [], { links: false }).map((p) => p.code)).not.toContain(
+      "broken-link",
+    );
   });
 });

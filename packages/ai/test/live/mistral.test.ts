@@ -13,12 +13,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import {
-  newEmbeddingDocument,
-  parseEmbedding,
-  rankBySimilarity,
-  serializeEmbedding,
-} from "@openeugenia/core";
+import { rankBySimilarity } from "@openeugenia/core";
 import {
   createProvider,
   DEFAULT_EMBEDDING_MODEL,
@@ -209,15 +204,7 @@ describe.skipIf(!KEY)("Mistral, real API", () => {
       const ids = Object.keys(pages);
       const vectors = await embedTexts(provider, Object.values(pages));
       expect(vectors.map((v) => v.length)).toEqual([1024, 1024, 1024, 1024]);
-      // The vectors go through the stored format (8-bit quantized).
-      const items = ids.map((id, i) => ({
-        id,
-        vector: parseEmbedding(
-          serializeEmbedding(
-            newEmbeddingDocument({ model: "m", textSha: "0", vector: vectors[i]! }),
-          ),
-        ).vector,
-      }));
+      const items = ids.map((id, i) => ({ id, vector: vectors[i]! }));
       const best = async (query: string): Promise<string | undefined> =>
         rankBySimilarity(await embedQuery(provider, query), items)[0]?.id;
       expect(await best("How far can a satellite move away from our planet?")).toBe("apogee");

@@ -98,10 +98,7 @@ export function useBinaryUrl(path: string | undefined): AsyncState<string> {
   });
   useEffect(() => {
     if (!workspace || !path) return;
-    const direct =
-      workspace.backend.directUrl && !workspace.pending.changes[path]
-        ? workspace.backend.directUrl(path)
-        : undefined;
+    const direct = workspace.directUrl(path);
     if (direct) {
       setState({ data: direct, loading: false, error: undefined });
       return;
@@ -134,10 +131,7 @@ export function useBinaryUrl(path: string | undefined): AsyncState<string> {
 export async function openAttachment(path: string): Promise<void> {
   const workspace = useWiki.getState().workspace;
   if (!workspace) return;
-  const direct =
-    workspace.backend.directUrl && !workspace.pending.changes[path]
-      ? workspace.backend.directUrl(path)
-      : undefined;
+  const direct = workspace.directUrl(path);
   if (direct) {
     window.open(direct, "_blank", "noopener");
     return;

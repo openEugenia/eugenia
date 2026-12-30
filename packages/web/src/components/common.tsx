@@ -23,7 +23,7 @@ import {
 import type {
   DiscussionKind,
   SourceKind,
-  SummaryState,
+  SummaryStatus,
   Visibility,
   WikiNode,
   WikiTree,
@@ -79,7 +79,7 @@ export function InfoBox({
 export const SOURCE_KIND_LABELS: Record<SourceKind, string> = {
   book: "Book",
   article: "Article",
-  web: "Website",
+  website: "Website",
   video: "Video",
   audio: "Audio",
   document: "Document",
@@ -92,7 +92,7 @@ export function SourceKindIcon({ kind }: { kind: SourceKind | undefined }) {
       return <Book aria-hidden="true" />;
     case "article":
       return <Newspaper aria-hidden="true" />;
-    case "web":
+    case "website":
       return <Globe aria-hidden="true" />;
     case "video":
       return <Video aria-hidden="true" />;
@@ -183,9 +183,8 @@ export function VisibilityBadge({
   );
 }
 
-export function SummaryStatusBadge({ state }: { state: SummaryState | undefined }) {
-  if (!state) return null;
-  switch (state.status) {
+export function SummaryStatusBadge({ state }: { state: SummaryStatus | undefined }) {
+  switch (state) {
     case "stale":
       return (
         <span

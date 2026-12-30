@@ -1,0 +1,3 @@
+[submodule "mood"]
+	path = mood
+	url = https://github.com/openEugenia/MooD.git

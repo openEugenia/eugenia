@@ -19,7 +19,7 @@ test("creates a wiki in an empty private repository, with the default categories
   await expect(page.getByRole("heading", { name: "My knowledge", level: 1 })).toBeVisible();
   await expect(sidebar(page).getByRole("link", { name: "Religion and beliefs" })).toBeVisible();
   const paths = empty.paths();
-  expect(paths.filter((p) => p.endsWith("/index.md"))).toHaveLength(16);
+  expect(paths.filter((p) => p.endsWith("/index.md"))).toHaveLength(17);
   expect(paths).toContain(".notes/config.yml");
   expect(paths).toContain(".github/workflows/eugenia-publish.yml");
   expect(empty.read(".notes/config.yml")).toContain("private_repo: alice/new-wiki");

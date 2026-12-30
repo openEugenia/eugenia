@@ -1,9 +1,8 @@
-/** Knowledge mastery and decay, recomputed by replaying quizzes (§8.3). */
+/** Knowledge mastery and decay, recomputed by replaying quizzes. */
 import { DEFAULT_MASTERY, type MasteryParams } from "./config.ts";
 import type { QuizEvent } from "./discussion.ts";
-import { parseTime } from "./time.ts";
+import { isUlid, parseTime, ulidTime } from "./text.ts";
 import { flashcardsUnder, type WikiNode, type WikiTree } from "./tree.ts";
-import { isUlid, ulidTime } from "./ulid.ts";
 
 export const DAY_MS = 86_400_000;
 

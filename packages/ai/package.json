@@ -21,6 +21,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",
     "@openeugenia/core": "workspace:*",
+    "@openeugenia/mood": "workspace:*",
     "zod": "^4.6.7"
   }
 }

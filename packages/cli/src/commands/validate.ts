@@ -11,11 +11,12 @@ export interface ValidateOptions {
 
 export async function validateCommand(options: ValidateOptions, log: Logger): Promise<number> {
   const wiki = await loadDiskWiki(options.dir);
-  const problems = await validateWiki(wiki.view, wiki.configProblems, { links: options.links });
+  const problems = validateWiki(wiki, wiki.configProblems, { links: options.links });
   if (options.json) {
     log.info(JSON.stringify({ ok: !hasErrors(problems), problems }, null, 2));
   } else {
-    const pages = [...wiki.tree.nodes.values()].filter((n) => !n.virtual);
+    const { nodes, libraryId } = wiki.tree;
+    const pages = [...nodes.values()].filter((n) => !n.virtual && n.id !== libraryId);
     const count = (type: string): number => pages.filter((n) => n.type === type).length;
     const unsourced = pages.filter((n) => n.type === "knowledge" && !n.sourced).length;
     log.info(

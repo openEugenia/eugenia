@@ -6,7 +6,15 @@ import {
   installFakeMistral,
   type FakeRepo,
 } from "./fakes.ts";
-import { browse, demoRepos, saveSettings, showSideTree, sidebar, TOKEN } from "./fixtures.ts";
+import {
+  browse,
+  demoRepos,
+  discussionFiles,
+  saveSettings,
+  showSideTree,
+  sidebar,
+  TOKEN,
+} from "./fixtures.ts";
 
 test.beforeEach(async ({ page }) => showSideTree(page));
 
@@ -612,10 +620,15 @@ test.describe("owner", () => {
     // Saved with the other discussions, within a minute.
     await page.clock.fastForward(61_000);
     await expect.poll(() => repos.privateRepo.log()[0]).toBe("Discussions");
-    const quiz = repos.privateRepo
-      .paths()
-      .find((p) => p.startsWith("discussions/") && p.includes("quiz-lilith"))!;
-    expect(repos.privateRepo.read(quiz)).toContain('"role": "feedback", "score": 0.6');
+    const quiz = discussionFiles(repos.privateRepo, "quiz-lilith");
+    expect(quiz.map((f) => f.path)).toEqual([
+      "1/1/1/index.md",
+      "1/1/index.md",
+      "1/index.md",
+      "index.md",
+    ]);
+    expect(quiz[0]!.text).toContain("kind: feedback");
+    expect(quiz[0]!.text).toContain("score: 0.6");
 
     // A category: its quiz from its commands, listed once its input has the focus, started at once.
     await pick(/^Religion and beliefs$/);
@@ -703,7 +716,7 @@ test.describe("owner", () => {
     await expect(sheet.getByLabel("Text", { exact: true })).toHaveValue(text);
   });
 
-  test("converses in the extension of a page: a tree of messages, one file each, saved every minute", async ({
+  test("converses in the extension of a page: a tree of messages, each in the one it answers, saved every minute", async ({
     page,
   }) => {
     await page.clock.install();
@@ -739,8 +752,8 @@ test.describe("owner", () => {
       await page.keyboard.press("d");
       await pick(name);
     };
-    // A discussion in the discussions of its page, followed by its messages (the conversation of
-    // the demo, one file of the earlier format), one level at a time, from left to right.
+    // A discussion in the discussions of its page, followed by its messages, one level at a
+    // time, from left to right.
     await pick(/^Religion and beliefs$/);
     await pick(/^Lilith$/);
     await discussion(/^Lilith and the Black Moon$/);
@@ -802,28 +815,27 @@ test.describe("owner", () => {
     await expect(message("In the legends, Lilith refuses")).toHaveCount(1);
     await expect(card(/^Who wrote the Alphabet of Ben Sira\?$/)).toBeVisible();
 
-    // Nothing saved yet; within a minute, every message is, one file each.
+    // Nothing saved yet; within a minute, every message is.
     expect(repos.privateRepo.log()[0]).not.toBe("Discussions");
     await page.clock.fastForward(61_000);
     await expect.poll(() => repos.privateRepo.log()[0]).toBe("Discussions");
-    const paths = repos.privateRepo.paths();
-    // The discussion of the earlier format, converted: a folder of the same name.
-    expect(paths).not.toContain("discussions/2026-11-12-1800-lilith-and-the-black-moon.md");
-    const old = paths.filter((p) =>
-      p.startsWith("discussions/2026-11-12-1800-lilith-and-the-black-moon/"),
-    );
-    expect(old).toHaveLength(1 + 3 + 1 + 2);
-    const read = (p: string) => repos.privateRepo.read(p)!;
-    const idOf = (text: string) => /\nid: (\w+)\n/.exec(text)![1]!;
-    const files = old.filter((p) => !p.endsWith("/index.md")).map(read);
-    const asked = files.find((f) => f.includes("And in the legends?"))!;
-    const astrology = files.find((f) => f.includes("In astrology"))!;
-    expect(asked).toContain(`parent: ${idOf(astrology)}`);
-    expect(files.filter((f) => f.includes(`parent: ${idOf(asked)}`))).toHaveLength(2);
+    // Each message in the folder of the one it answers: the reply, beside "Thanks…", has two answers.
+    const old = discussionFiles(repos.privateRepo, "1800-lilith-and-the-black-moon");
+    expect(old.map((f) => f.path)).toEqual([
+      "1/1/1/index.md",
+      "1/1/2/1/index.md",
+      "1/1/2/2/index.md",
+      "1/1/2/index.md",
+      "1/1/index.md",
+      "1/index.md",
+      "index.md",
+    ]);
+    expect(old[3]!.text).toContain("And in the legends?");
+    expect(old[4]!.text).toContain("In astrology");
     // The new conversation, about the page.
-    const started = paths.filter((p) => p.includes("who-wrote-the-alphabet-of-ben-sira/"));
-    expect(started).toHaveLength(3);
-    expect(read(started.find((p) => p.endsWith("/index.md"))!)).toContain(`about: ${lilith}`);
+    const started = discussionFiles(repos.privateRepo, "who-wrote-the-alphabet-of-ben-sira");
+    expect(started.map((f) => f.path)).toEqual(["1/1/index.md", "1/index.md", "index.md"]);
+    expect(started.at(-1)!.text).toContain(`about: ${lilith}`);
 
     // The window of a conversation shows one of its branches, and offers the others.
     await pick(/^Lilith$/);
@@ -1005,18 +1017,14 @@ test.describe("owner", () => {
     await page.keyboard.press("Escape");
     await page.keyboard.press("d");
     await expect(card(/^Read the Zohar$/)).toBeVisible();
-    // A conversation of one message: its folder, its index, the file of the message.
+    // A discussion of one message.
     await page.clock.fastForward(61_000);
     await expect.poll(() => repos.privateRepo.log()[0]).toBe("Discussions");
-    const files = repos.privateRepo
-      .paths()
-      .filter((p) => p.startsWith("discussions/") && p.includes("read-the-zohar"));
-    expect(files).toHaveLength(2);
-    const index = files.find((p) => p.endsWith("/index.md"))!;
-    expect(repos.privateRepo.read(index)).toContain("kind: note");
-    const message = files.find((p) => p.endsWith("-user.md"))!;
-    expect(repos.privateRepo.read(message)).toContain("type: message");
-    expect(repos.privateRepo.read(message)).toContain("Read the Zohar");
+    const [message, discussion, ...others] = discussionFiles(repos.privateRepo, "read-the-zohar");
+    expect(others).toEqual([]);
+    expect(discussion!.text).toContain("kind: note");
+    expect(message!.text).toContain("type: message");
+    expect(message!.text).toContain("Read the Zohar");
 
     // A flashcard: the expected answer shown, the user grades the answer.
     await pick(/^Lilith$/);
@@ -1118,7 +1126,7 @@ test.describe("owner", () => {
     const text = repos.privateRepo.read("wiki/history/battle-of-marignano/index.md")!;
     expect(text).toContain("type: knowledge");
     expect(text).toContain("visibility: private");
-    expect(text).toMatch(/sources:\n {2}- ref: \w+\n {4}locator: ch\. 4/);
+    expect(text).toMatch(/references:\n {2}- reference: \w+\n {4}locator: ch\. 4/);
     const card = repos.privateRepo
       .paths()
       .find(
@@ -1156,19 +1164,17 @@ test.describe("owner", () => {
     await page.getByRole("button", { name: "Finish" }).click();
     await expect(page.getByText("Quiz finished")).toBeVisible();
     await expect(page.getByText("Changes saved to the repository.")).toBeVisible();
-    const quiz = repos.privateRepo
-      .paths()
-      .find(
-        (p) =>
-          p.startsWith("discussions/") &&
-          p.includes("quiz-religion-and-beliefs") &&
-          !p.startsWith("discussions/2026-11-10-1030"),
-      );
-    expect(quiz).toBeTruthy();
-    const text = repos.privateRepo.read(quiz!)!;
-    expect(text).toContain("kind: quiz");
-    expect(text).toContain('"role": "feedback", "score": 1, "self": true');
-    expect(text).toContain('"score": 0, "self": true');
+    // (The demo already holds a quiz of this name, of another day.)
+    const quiz = discussionFiles(repos.privateRepo, /^(?!2026-11-10).*-quiz-religion-and-beliefs$/);
+    expect(quiz.at(-1)!.text).toContain("type: quiz");
+    // Each question, then the feedback on it.
+    expect(quiz.map((f) => f.path)).toEqual([
+      ...[1, 2, 3].flatMap((n) => [`${n}/1/index.md`, `${n}/index.md`]),
+      "index.md",
+    ]);
+    const feedback = quiz.filter((f) => f.text.includes("kind: feedback")).map((f) => f.text);
+    expect(feedback.map((text) => /^score: (.*)$/m.exec(text)![1])).toEqual(["1", "0", "1"]);
+    expect(feedback.every((text) => text.includes("self_assessed: true"))).toBe(true);
     // The answers given are in the flashcards, the latest first.
     await page.goto("?repo=alice/eugenia-wiki&view=/n/01M6BC89W0J04TZ0V9ZXT186H6");
     const answers = page.locator(".quiz-answers .quiz-answer");
@@ -1473,7 +1479,7 @@ test.describe("Eugenia (simulated AI)", () => {
     await expect(page.getByText("Changes saved to the repository.")).toBeVisible();
     // The pasted text becomes a library source, cited by the knowledge.
     const source = repos.privateRepo.read("library/notes-on-hypatia/index.md")!;
-    expect(source).toContain("type: source");
+    expect(source).toContain("type: reference");
     const id = /^id: (\S+)$/m.exec(source)![1]!;
     expect(
       repos.privateRepo.read("wiki/religion-and-beliefs/scholars-of-alexandria/index.md"),
@@ -1483,7 +1489,7 @@ test.describe("Eugenia (simulated AI)", () => {
     )!;
     expect(knowledge).toContain("type: knowledge");
     expect(knowledge).toContain(`extracted_from: ${id}`);
-    expect(knowledge).toContain(`- ref: ${id}`);
+    expect(knowledge).toContain(`references: [${id}]`);
     const card = repos.privateRepo
       .paths()
       .find((p) =>
@@ -1505,7 +1511,11 @@ test.describe("Eugenia (simulated AI)", () => {
   }) => {
     const repos = await demoRepos();
     const source = "01M6G9KPP03D31H8CGR4EZWQ50";
-    const section = `${source}#mean-and-true-black-moon`;
+    const section = /^id: (.*)$/m.exec(
+      repos.privateRepo.read(
+        "library/wikipedia-black-moon-lilith/_index/mean-and-true-black-moon/index.md",
+      )!,
+    )![1]!;
     const calls = await installFakeClaude(page, {
       // Goes down into the source filed in the category, then reads a section of its index.
       exploration: () => ({ explore: [source], read: [section], enough: false }),
@@ -1581,13 +1591,13 @@ test.describe("Eugenia (simulated AI)", () => {
     expect(mistral.chat).toEqual([{ model: "ministral-8b-latest", title: "Wikipedia: Lilith" }]);
     expect(repos.privateRepo.log()[0]).toBe('Index of "Wikipedia: Lilith"');
     expect(repos.privateRepo.read("library/wikipedia-lilith/_index/main-idea/index.md")).toContain(
-      "**Wikipedia: Lilith**: Article of the collaborative encyclopedia",
+      "Article of the collaborative encyclopedia",
     );
     // The proposed knowledge stays in the index: nothing is added to the wiki.
     expect(repos.privateRepo.paths().filter((p) => p.includes("main-idea-of"))).toEqual([]);
     // With search by meaning set up, the sections are embedded in the same commit.
     expect(
-      repos.privateRepo.read("library/wikipedia-lilith/_index/_embeddings.json"),
+      repos.privateRepo.read("library/wikipedia-lilith/_index/main-idea/_embedding.json"),
     ).toBeDefined();
   });
 
@@ -1749,7 +1759,7 @@ test.describe("Eugenia (simulated AI)", () => {
     expect(knowledge.startsWith("wiki/science/astronomy/")).toBe(true);
     const text = repos.privateRepo.read(knowledge)!;
     expect(text).toContain("extracted_from: 01M6G9KPP03D31H8CGR4EZWQ50");
-    expect(text).toContain("- ref: 01M6G9KPP03D31H8CGR4EZWQ50");
+    expect(text).toContain("references: [01M6G9KPP03D31H8CGR4EZWQ50]");
     // With its first flashcard.
     const folder = knowledge.slice(0, -"index.md".length);
     expect(
@@ -1862,26 +1872,29 @@ test.describe("Eugenia (simulated AI)", () => {
     await page.goto("?repo=alice/eugenia-wiki&view=/search");
     await page.getByLabel("By meaning").check();
     // Categories, knowledge and sources (flashcards repeat their knowledge item), discussions
-    // (except quizzes) and the sections of the source indexes: 16 + 3 + 4.
-    await expect(page.getByText("0 / 23 elements indexed")).toBeVisible();
-    await expect(page.getByText("23 elements to index")).toBeVisible();
-    await page.getByRole("button", { name: "Index 23 elements" }).click();
+    // (except quizzes) and their messages, sections of the source indexes: 17 + (3 + 8) + 4.
+    await expect(page.getByText("0 / 32 elements indexed")).toBeVisible();
+    await expect(page.getByText("32 elements to index")).toBeVisible();
+    await page.getByRole("button", { name: "Index 32 elements" }).click();
     // Private pages go to Mistral: same confirmation as for Eugenia.
     await page.getByRole("button", { name: "Understood, send" }).click();
     await expect(page.getByText("Changes saved to the repository.")).toBeVisible();
-    await expect(page.getByText("23 / 23 elements indexed")).toBeVisible();
-    expect(repos.privateRepo.log()[0]).toBe("Semantic index: 23 element(s)");
-    expect(
-      JSON.parse(repos.privateRepo.read("wiki/religion-and-beliefs/lilith/_embedding.json")!),
-    ).toMatchObject({ format: "eugenia-embedding", model: "mistral-embed", dimensions: 64 });
-    expect(
-      JSON.parse(
-        repos.privateRepo.read("library/wikipedia-black-moon-lilith/_index/_embeddings.json")!,
-      ),
-    ).toMatchObject({ format: "eugenia-embeddings", model: "mistral-embed" });
-    expect(
-      repos.privateRepo.paths().filter((p) => p.startsWith("discussions/_embeddings/")),
-    ).toHaveLength(3);
+    await expect(page.getByText("32 / 32 elements indexed")).toBeVisible();
+    expect(repos.privateRepo.log()[0]).toBe("Semantic index: 32 element(s)");
+    // Each one beside what it was made from.
+    const embeddings = repos.privateRepo.paths().filter((p) => p.endsWith("/_embedding.json"));
+    expect(embeddings).toHaveLength(32);
+    expect(embeddings).toEqual(
+      expect.arrayContaining([
+        "wiki/religion-and-beliefs/lilith/_embedding.json",
+        "library/wikipedia-black-moon-lilith/_index/the-name/_embedding.json",
+        "discussions/2026-11-14-0830-51-pegasi-b/1/1/_embedding.json",
+      ]),
+    );
+    expect(JSON.parse(repos.privateRepo.read(embeddings[0]!)!)).toMatchObject({
+      type: "embedding",
+      model: "mistral-embed",
+    });
     expect(mistral.embeddings).toHaveLength(1);
 
     await page
@@ -1926,16 +1939,10 @@ test.describe("Eugenia (simulated AI)", () => {
     await page.getByRole("button", { name: "Finish" }).click();
     await expect(page.getByRole("heading", { name: "Discussions", level: 1 })).toBeVisible();
     await expect(page.getByText("Changes saved to the repository.")).toBeVisible();
-    // One file per message, beside the index of the conversation.
-    const files = repos.privateRepo
-      .paths()
-      .filter((p) => p.startsWith("discussions/") && p.includes("hypatia"));
-    expect(files.map((p) => p.slice(p.lastIndexOf("/") + 1).replace(/^[\d-]+/, "")).sort()).toEqual(
-      ["eugenia.md", "index.md", "user.md"],
-    );
-    const text = files.map((p) => repos.privateRepo.read(p)!).join("\n");
-    expect(text).toContain("kind: note");
-    expect(text).toContain("Remember to source it.");
+    const files = discussionFiles(repos.privateRepo, "hypatia-taught-in-alexandria");
+    expect(files.map((f) => f.path)).toEqual(["1/1/index.md", "1/index.md", "index.md"]);
+    expect(files[0]!.text).toContain("Remember to source it.");
+    expect(files[2]!.text).toContain("kind: note");
   });
 
   test("a discussion answers from the wiki, and records what the answer is based on", async ({
@@ -1964,13 +1971,11 @@ test.describe("Eugenia (simulated AI)", () => {
     expect(discussion.system).toContain(`<knowledge>\n### Lilith (knowledge, ${lilith})`);
     await page.getByRole("button", { name: "Finish" }).click();
     await expect(page.getByText("Changes saved to the repository.")).toBeVisible();
-    // Eugenia's answer, in its own file: what it is based on, the message it answers.
-    const files = repos.privateRepo
-      .paths()
-      .filter((p) => p.startsWith("discussions/") && p.includes("who-is-lilith"));
-    const answer = repos.privateRepo.read(files.find((p) => p.endsWith("-eugenia.md"))!)!;
-    expect(answer).toContain(`based_on:\n  - ${lilith}`);
-    expect(answer).toMatch(/\nparent: \w{26}\n/);
+    // Eugenia's answer, in the message it answers: what it is based on.
+    const [answer] = discussionFiles(repos.privateRepo, "who-is-lilith");
+    expect(answer!.path).toBe("1/1/index.md");
+    expect(answer!.text).toContain("author: ai");
+    expect(answer!.text).toContain(`based_on: [${lilith}]`);
   });
 
   test("proposes new flashcards for a knowledge item", async ({ page }) => {

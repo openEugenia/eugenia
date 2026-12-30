@@ -1,7 +1,4 @@
-/** Shared types of the data model (specification §5). */
-
-/** Node types stored in the repository. */
-export type NodeType = PageType | "summary" | "discussion";
+/** Shared types of the data model. */
 
 /**
  * Page types: nodes stored as a folder containing an `index.md`.
@@ -12,29 +9,23 @@ export type PageType = "category" | "knowledge" | "flashcard" | "source";
 
 export const PAGE_TYPES: readonly PageType[] = ["category", "knowledge", "flashcard", "source"];
 
-/** Repository spaces that contain pages (§5.1). */
+/** Repository spaces that contain pages. */
 export type Space = "wiki" | "library";
 
 /** Kind of a library source. */
-export type SourceKind = "book" | "article" | "web" | "video" | "audio" | "document" | "other";
+export type SourceKind = "book" | "article" | "website" | "video" | "audio" | "document" | "other";
 
 export const SOURCE_KINDS: readonly SourceKind[] = [
   "book",
   "article",
-  "web",
+  "website",
   "video",
   "audio",
   "document",
   "other",
 ];
 
-export function parseSourceKind(value: unknown): SourceKind | undefined {
-  return typeof value === "string" && (SOURCE_KINDS as readonly string[]).includes(value)
-    ? (value as SourceKind)
-    : undefined;
-}
-
-/** Discussion kinds (§5.6): free discussion, question about the tree, quiz, quick note. */
+/** Discussion kinds: free discussion, question about the tree, quiz, quick note. */
 export type DiscussionKind = "discussion" | "question" | "quiz" | "note";
 
 export const DISCUSSION_KINDS: readonly DiscussionKind[] = [
@@ -44,19 +35,13 @@ export const DISCUSSION_KINDS: readonly DiscussionKind[] = [
   "note",
 ];
 
-export function parseDiscussionKind(value: unknown): DiscussionKind {
-  return typeof value === "string" && (DISCUSSION_KINDS as readonly string[]).includes(value)
-    ? (value as DiscussionKind)
-    : "discussion";
-}
-
 export type Visibility = "public" | "private";
 
-/** Scope of a sub-wiki description (§5.5, §6.3). */
+/** Scope of a sub-wiki description. */
 export type SummaryScope = "private" | "public";
 
 /**
- * Reference from a knowledge item to a source (§5.7): preferably a library source (`ref`),
+ * Reference from a knowledge item to a source: preferably a library source (`ref`),
  * otherwise a plain description or URL.
  */
 export interface SourceRef {

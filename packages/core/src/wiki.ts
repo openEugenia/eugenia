@@ -1,129 +1,102 @@
-/** Loads a complete wiki from a list of files and a reader. */
+/** Loads a wiki from a list of files and a reader, and computes what the app shows of it. */
+import type { Discussion, Repository } from "@openeugenia/mood";
 import { CONFIG_PATH, parseConfig, type WikiConfig } from "./config.ts";
-import { readDiscussionIn } from "./conversation.ts";
-import { discussionMetaOf, quizEvents, type DiscussionMeta, type QuizEvent } from "./discussion.ts";
-import { pageMeta } from "./pages.ts";
-import { basename, dirname, isReservedName, segmentsUnder } from "./paths.ts";
-import { parseSummary, type SummaryDocument } from "./summaries.ts";
 import {
-  buildTree,
-  isDiscussionPath,
-  isMessagePath,
-  spaceOf,
-  spaceRootPath,
-  type PageMeta,
-  type WikiTree,
-} from "./tree.ts";
+  discussionDocument,
+  discussionMetaOf,
+  quizEvents,
+  threadOf,
+  type DiscussionMeta,
+  type QuizEvent,
+  type ThreadMessage,
+} from "./discussion.ts";
+import type { WikiView } from "./operations.ts";
+import { openRepository } from "./repository.ts";
+import { parseSummary, type SummaryDocument } from "./summaries.ts";
+import { joinPath } from "./text.ts";
+import { buildTree, type WikiTree } from "./tree.ts";
 import type { RepoFile, TextReader } from "./types.ts";
 
-export interface WikiSource {
-  files: Iterable<RepoFile>;
-  readText: TextReader;
-}
-
-export interface LoadedWiki {
-  config: WikiConfig;
-  configProblems: string[];
-  files: Map<string, RepoFile>;
-  metas: Map<string, PageMeta>;
+/** What is computed from the files of a wiki. */
+export interface WikiContents {
   tree: WikiTree;
-  /** Descriptions read, indexed by path. */
+  /** Descriptions, by path. */
   summaries: Map<string, SummaryDocument>;
-  /** Discussion metadata, indexed by path. */
+  /** What the lists say of the discussions, by path. */
   discussions: Map<string, DiscussionMeta>;
-  /** Evaluations of all the quizzes of the repository. */
+  /** The messages of each discussion (not of the quizzes), by its path, as a tree. */
+  threads: Map<string, ThreadMessage[]>;
+  /** Evaluations of all the quizzes. */
   quizEvents: QuizEvent[];
 }
 
-export interface LoadOptions {
-  summaries?: boolean;
-  /** Read the discussions (needed for mastery, which replays the quizzes). */
-  discussions?: boolean;
+interface ReadDiscussion {
+  read: string;
+  meta: DiscussionMeta;
+  events: QuizEvent[];
+  thread: ThreadMessage[];
 }
 
-/** Paths of page `index.md` files (wiki and library, excluding reserved folders). */
-export function pageIndexPaths(config: WikiConfig, paths: Iterable<string>): string[] {
-  const out: string[] = [];
-  for (const path of paths) {
-    if (basename(path) !== "index.md") continue;
-    const dir = dirname(path);
-    const space = spaceOf(config, dir);
-    if (!space) continue;
-    const segments = segmentsUnder(spaceRootPath(config, space), dir);
-    if (segments && !segments.some(isReservedName)) out.push(path);
-  }
-  return out;
+/** A discussion is only read again when one of its messages changes. */
+const known = new WeakMap<Discussion, ReadDiscussion>();
+
+function readDiscussion(node: Discussion): ReadDiscussion {
+  const read = node.tree().join("\0");
+  const before = known.get(node);
+  if (before?.read === read) return before;
+  const doc = discussionDocument(node);
+  const isQuiz = doc.fields.kind === "quiz";
+  const discussion: ReadDiscussion = {
+    read,
+    meta: discussionMetaOf(doc),
+    events: quizEvents(doc),
+    thread: isQuiz ? [] : threadOf(doc),
+  };
+  known.set(node, discussion);
+  return discussion;
 }
 
-/** Files to read to load a wiki (pages, descriptions, discussions). */
-export function filesToLoad(
+export function readContents(
+  repository: Repository,
   config: WikiConfig,
-  paths: Iterable<string>,
-  options: LoadOptions = {},
-): string[] {
-  const all = [...paths];
-  const out = pageIndexPaths(config, all);
-  for (const path of all) {
-    if (
-      options.discussions !== false &&
-      (isDiscussionPath(config, path) || isMessagePath(config, path))
-    ) {
-      out.push(path);
-      continue;
-    }
-    const name = basename(path);
-    if (
-      options.summaries !== false &&
-      (name === "_summary.md" || name === "_summary.public.md") &&
-      spaceOf(config, path) === "wiki"
-    ) {
-      out.push(path);
+  files: ReadonlyMap<string, RepoFile>,
+): WikiContents {
+  const tree = buildTree({ config, files, repository });
+  const summaries = new Map<string, SummaryDocument>();
+  for (const node of tree.nodes.values()) {
+    for (const file of [node.summaries.private, node.summaries.public]) {
+      const text = file && repository.read(file.path);
+      if (text !== undefined) summaries.set(file!.path, parseSummary(text));
     }
   }
-  return out;
+  const discussions = new Map<string, DiscussionMeta>();
+  const threads = new Map<string, ThreadMessage[]>();
+  const events: QuizEvent[] = [];
+  const nodes = new Map(repository.discussions.map((d) => [joinPath(d.path, "index.md"), d]));
+  for (const { path } of tree.discussions) {
+    const { meta, thread, events: own } = readDiscussion(nodes.get(path)!);
+    discussions.set(path, meta);
+    if (thread.length > 0) threads.set(path, thread);
+    for (const event of own) events.push({ ...event, source: path });
+  }
+  return { tree, summaries, discussions, threads, quizEvents: events };
 }
 
-export async function loadWiki(source: WikiSource, options: LoadOptions = {}): Promise<LoadedWiki> {
-  const files = new Map<string, RepoFile>();
-  for (const file of source.files) files.set(file.path, file);
+export interface LoadedWiki extends WikiContents, WikiView {
+  configProblems: string[];
+  files: Map<string, RepoFile>;
+}
+
+export async function loadWiki(source: {
+  files: Iterable<RepoFile>;
+  readText: TextReader;
+}): Promise<LoadedWiki> {
+  const files = new Map([...source.files].map((file) => [file.path, file]));
+  const readText: TextReader = (path) => source.readText(path);
   const { config, problems: configProblems } = parseConfig(
-    files.has(CONFIG_PATH) ? await source.readText(CONFIG_PATH) : undefined,
+    files.has(CONFIG_PATH) ? await readText(CONFIG_PATH) : undefined,
   );
-
-  const metas = new Map<string, PageMeta>();
-  await Promise.all(
-    pageIndexPaths(config, files.keys()).map(async (path) => {
-      metas.set(path, pageMeta(await source.readText(path)));
-    }),
-  );
-  const tree = buildTree({ config, files: files.values(), metas });
-
-  const summaries = new Map<string, SummaryDocument>();
-  const discussions = new Map<string, DiscussionMeta>();
-  const events: QuizEvent[] = [];
-  const reads: Promise<void>[] = [];
-  if (options.summaries !== false) {
-    for (const node of tree.nodes.values()) {
-      for (const file of [node.summaries.private, node.summaries.public]) {
-        if (!file) continue;
-        reads.push(
-          source.readText(file.path).then((text) => {
-            summaries.set(file.path, parseSummary(text));
-          }),
-        );
-      }
-    }
-  }
-  if (options.discussions !== false) {
-    for (const file of tree.discussions) {
-      reads.push(
-        readDiscussionIn({ tree, readText: source.readText }, file.path).then((doc) => {
-          discussions.set(file.path, discussionMetaOf(doc));
-          events.push(...quizEvents(doc, file.path));
-        }),
-      );
-    }
-  }
-  await Promise.all(reads);
-  return { config, configProblems, files, metas, tree, summaries, discussions, quizEvents: events };
+  const repository = await openRepository({ files, readText }, config);
+  const contents = readContents(repository, config, files);
+  return { config, configProblems, files, repository, readText, ...contents };
 }

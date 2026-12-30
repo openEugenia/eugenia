@@ -1,17 +1,11 @@
-/** `eugenia summarize`: generates the stale or missing descriptions in a batch (§11.2). */
-import { writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+/** `eugenia summarize`: generates the stale or missing descriptions in a batch. */
+import { resolve } from "node:path";
 import {
-  gitBlobSha,
   needsSummary,
-  newSummaryDocument,
   regenerationOrder,
-  serializeSummary,
-  summaryPath,
-  summarySources,
   summaryInvolvesPrivate,
   summaryStates,
-  ulid,
+  writeSummary,
   type SummaryScope,
   type WikiNode,
 } from "@openeugenia/core";
@@ -122,9 +116,9 @@ export async function summarizeCommand(options: SummarizeOptions, log: Logger): 
   let warned = false;
 
   for (const scope of scopes) {
-    const states = summaryStates(wiki.tree, scope, wiki.summaries);
+    const states = await summaryStates(wiki, scope);
     const plan = options.force
-      ? allNeeding(wiki, branch, scope).filter((n) => states.get(n.id)?.status !== "locked")
+      ? allNeeding(wiki, branch, scope).filter((n) => states.get(n.id) !== "locked")
       : regenerationOrder(wiki.tree, states, branch.id);
     if (plan.length === 0) {
       log.info(dim(`Scope ${scope}: no description to generate.`));
@@ -156,33 +150,20 @@ export async function summarizeCommand(options: SummarizeOptions, log: Logger): 
       try {
         text = await summarizeNode(
           context,
-          await summaryInputFor(wiki.view, node.id, scope, wiki.summaries),
+          await summaryInputFor(wiki, node.id, scope, wiki.summaries),
         );
       } catch (error) {
         if (error instanceof AIError) throw new CliError(`"${node.title}": ${error.message}`);
         throw error;
       }
-      const path = summaryPath(node, scope);
-      const existing = wiki.summaries.get(path);
-      const doc = newSummaryDocument({
-        id: existing?.fields.id || ulid(),
-        scope,
-        body: text,
-        sources: summarySources(wiki.tree, node, scope),
-        model: provider.info.model,
-      });
-      const content = serializeSummary(doc);
       if (options.dryRun) {
-        log.info(`\n${bold(node.title)} ${dim(path)}\n${text}\n`);
+        log.info(`\n${bold(node.title)} ${dim(node.path)}\n${text}\n`);
       } else {
-        await writeFile(join(wiki.dir, path), content);
-        // The parent's fingerprint depends on this new description: update the tree.
-        const file = { path, sha: await gitBlobSha(content) };
-        if (scope === "public") node.summaries.public = file;
-        else node.summaries.private = file;
-        wiki.files.set(path, file);
-        wiki.summaries.set(path, doc);
-        log.info(`  ${green("written")} ${path}`);
+        // (The description of the parent depends on this one.)
+        const summary = { body: text, model: provider.info.model };
+        const changes = await writeSummary(wiki, node.id, scope, summary);
+        await wiki.apply(changes);
+        for (const { path } of changes) log.info(`  ${green("written")} ${path}`);
       }
       generated++;
     }

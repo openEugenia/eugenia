@@ -1,32 +1,24 @@
 import { describe, expect, it } from "vitest";
 import {
-  gitBlobSha,
-  newSummaryDocument,
   parseSummary,
   regenerationOrder,
-  serializeSummary,
-  shortSha,
-  summarySources,
   summaryInvolvesPrivate,
   summaryStates,
+  writeSummary,
 } from "../src/index.ts";
-import { CONFIG, memoryWiki, page, type Files } from "./helpers.ts";
+import { applyChanges, CONFIG, memoryWiki, page, type Files } from "./helpers.ts";
 
-async function summaryFor(
+/** The files, with a new description of a category. */
+async function described(
   files: Files,
   nodeId: string,
-  scope: "private" | "public" = "private",
-): Promise<string> {
+  options: { scope?: "private" | "public"; locked?: boolean } = {},
+): Promise<Files> {
   const wiki = await memoryWiki(files);
-  const node = wiki.tree.nodes.get(nodeId)!;
-  return serializeSummary(
-    newSummaryDocument({
-      id: `S-${nodeId}`,
-      scope,
-      body: `Description of ${node.title}.`,
-      sources: summarySources(wiki.tree, node, scope),
-    }),
-  );
+  const { scope = "private", locked } = options;
+  const body = `Description of ${wiki.tree.nodes.get(nodeId)!.title}.`;
+  const summary = { body, model: "m", ...(locked ? { locked } : {}) };
+  return applyChanges(files, await writeSummary(wiki.view, nodeId, scope, summary));
 }
 
 const BASE: Files = {
@@ -41,32 +33,22 @@ const BASE: Files = {
   "wiki/sci/bio/index.md": page({ id: "B", type: "flashcard", title: "Biology" }),
 };
 
-describe("sub-wiki descriptions", async () => {
+describe("descriptions of the categories", async () => {
   // Bottom-up generation: astro, then science, then root.
-  const files: Files = { ...BASE };
-  files["wiki/sci/astro/_summary.md"] = await summaryFor(files, "A");
-  files["wiki/sci/_summary.md"] = await summaryFor(files, "S");
-  files["wiki/_summary.md"] = await summaryFor(files, "R");
+  let files: Files = BASE;
+  for (const id of ["A", "S", "R"]) files = await described(files, id);
 
   it("writes and reads back a description", () => {
     const doc = parseSummary(files["wiki/sci/_summary.md"]!);
-    expect(doc.fields.scope).toBe("private");
-    expect(Object.keys(doc.fields.sources).sort()).toEqual(["A", "B", "S"]);
-    expect(doc.body).toBe("Description of Science.\n");
-  });
-
-  it("uses the description of a child that has children, otherwise its content", async () => {
-    const wiki = await memoryWiki(files);
-    const sources = summarySources(wiki.tree, wiki.tree.nodes.get("S")!, "private");
-    expect(sources.get("A")).toBe(await gitBlobSha(files["wiki/sci/astro/_summary.md"]!));
-    expect(sources.get("B")).toBe(await gitBlobSha(files["wiki/sci/bio/index.md"]!));
-    expect(shortSha(sources.get("B")!)).toHaveLength(7);
+    expect(doc).toMatchObject({ body: "Description of Science.", model: "m", locked: false });
+    // It is made from the category and from its children.
+    expect(Object.keys(doc.sources).sort()).toEqual(["A", "B", "S"]);
   });
 
   it("all descriptions are fresh after a bottom-up generation", async () => {
     const wiki = await memoryWiki(files);
-    const states = summaryStates(wiki.tree, "private", wiki.summaries);
-    expect(Object.fromEntries([...states].map(([id, s]) => [id, s.status]))).toEqual({
+    const states = await summaryStates(wiki.view, "private");
+    expect(Object.fromEntries(states)).toMatchObject({
       R: "fresh",
       S: "fresh",
       A: "fresh",
@@ -84,27 +66,24 @@ describe("sub-wiki descriptions", async () => {
       ),
     };
     const wiki = await memoryWiki(changed);
-    const states = summaryStates(wiki.tree, "private", wiki.summaries);
-    expect(states.get("A")).toEqual({ status: "stale", direct: true });
-    expect(states.get("S")).toEqual({ status: "stale", direct: false });
-    expect(states.get("R")!.status).toBe("stale");
+    const states = await summaryStates(wiki.view, "private");
+    expect(states.get("A")).toBe("stale");
+    expect(states.get("S")).toBe("stale");
+    expect(states.get("R")).toBe("stale");
     expect(regenerationOrder(wiki.tree, states).map((n) => n.id)).toEqual(["A", "S", "R"]);
   });
 
   it("a locked description is never offered and does not propagate its staleness", async () => {
-    const locked = parseSummary(files["wiki/sci/astro/_summary.md"]!);
-    locked.fields.locked = true;
-    const lockedFiles: Files = { ...files, "wiki/sci/astro/_summary.md": serializeSummary(locked) };
-    lockedFiles["wiki/sci/_summary.md"] = await summaryFor(lockedFiles, "S");
-    lockedFiles["wiki/_summary.md"] = await summaryFor(lockedFiles, "R");
+    let lockedFiles = await described(files, "A", { locked: true });
+    for (const id of ["S", "R"]) lockedFiles = await described(lockedFiles, id);
     const changed = {
       ...lockedFiles,
       "wiki/sci/astro/mars/index.md": page({ id: "M", type: "flashcard", title: "Mars" }),
     };
     const wiki = await memoryWiki(changed);
-    const states = summaryStates(wiki.tree, "private", wiki.summaries);
-    expect(states.get("A")!.status).toBe("locked");
-    expect(states.get("S")!.status).toBe("fresh");
+    const states = await summaryStates(wiki.view, "private");
+    expect(states.get("A")).toBe("locked");
+    expect(states.get("S")).toBe("fresh");
     expect(regenerationOrder(wiki.tree, states)).toEqual([]);
   });
 
@@ -114,8 +93,8 @@ describe("sub-wiki descriptions", async () => {
       "wiki/sci/astro/mars/index.md": page({ id: "M", type: "flashcard", title: "Mars" }),
     };
     const wiki = await memoryWiki(changed);
-    const states = summaryStates(wiki.tree, "private", wiki.summaries);
-    expect(states.get("A")).toEqual({ status: "stale", direct: true });
+    const states = await summaryStates(wiki.view, "private");
+    expect(states.get("A")).toBe("stale");
   });
 
   it("reports missing descriptions, and the public scope only sees public children", async () => {
@@ -125,12 +104,14 @@ describe("sub-wiki descriptions", async () => {
       "wiki/sci/index.md": page({ id: "S", title: "Science", visibility: "public" }),
       "wiki/sci/astro/index.md": page({ id: "A", title: "Astronomy", visibility: "private" }),
     });
-    const pub = summaryStates(wiki.tree, "public", wiki.summaries);
-    expect(pub.get("R")!.status).toBe("missing");
-    expect(pub.get("S")!.status).toBe("missing");
-    expect(pub.get("A")!.status).toBe("none");
-    const sources = summarySources(wiki.tree, wiki.tree.nodes.get("S")!, "public");
-    expect([...sources.keys()].sort()).toEqual(["B", "S"]);
+    const pub = await summaryStates(wiki.view, "public");
+    expect(pub.get("R")).toBe("missing");
+    expect(pub.get("S")).toBe("missing");
+    expect(pub.get("A")).toBe("none");
+    // A private child is not even named in the public description.
+    const written = await described(wiki.source, "S", { scope: "public" });
+    const { sources } = parseSummary(written["wiki/sci/_summary.public.md"]!);
+    expect(Object.keys(sources).sort()).toEqual(["B", "S"]);
   });
 
   it("a private description involves private content as soon as a descendant is private", async () => {

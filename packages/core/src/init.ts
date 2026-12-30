@@ -1,17 +1,17 @@
-/** Initialization of a new wiki: configuration, root, default categories (§8.1). */
+/** Initialization of a new wiki: configuration, root, default categories. */
 import {
   CONFIG_PATH,
   DEFAULT_CONFIG,
   DEFAULT_MASTERY,
   serializeConfig,
   type WikiConfig,
+  FORMAT,
 } from "./config.ts";
-import { serializePage } from "./pages.ts";
-import { joinPath, normalizePath } from "./paths.ts";
-import { folderNameFor } from "./slug.ts";
-import { isoTimestamp } from "./time.ts";
+import { Library } from "@openeugenia/mood";
+import { Category } from "./classes.ts";
+import { joinPath, normalizePath } from "./text.ts";
+import { LIBRARY_TITLE } from "./tree.ts";
 import type { Visibility } from "./types.ts";
-import { ulid } from "./ulid.ts";
 
 /** Top-level categories offered by default (functional documentation §1). */
 export const DEFAULT_CATEGORIES: readonly string[] = [
@@ -51,7 +51,7 @@ export interface ScaffoldOptions {
   now?: Date;
 }
 
-/** GitHub Actions workflow of the private repository: publication on every push (§6.4). */
+/** GitHub Actions workflow of the private repository: publication on every push. */
 export function publishWorkflow(
   publicRepo: string,
   options: { actionRef?: string; branch?: string } = {},
@@ -92,7 +92,7 @@ function readme(config: Pick<WikiConfig, "title" | "root" | "library" | "discuss
     "",
     "Personal knowledge wiki managed with [Eugenia](https://github.com/openEugenia/eugenia).",
     "",
-    `- \`${config.root || "."}/\`: the wiki, from categories to atomic knowledge and its flashcards.`,
+    `- \`${config.root}/\`: the wiki, from categories to atomic knowledge and its flashcards.`,
     `- \`${config.library}/\`: the library, the sources this knowledge comes from.`,
     `- \`${config.discussions}/\`: discussions with Eugenia, questions, quizzes and quick notes.`,
     "- Each page is a folder containing an `index.md`.",
@@ -107,15 +107,15 @@ function readme(config: Pick<WikiConfig, "title" | "root" | "library" | "discuss
 /** Files of a new wiki, ready to be committed. */
 export function scaffoldWiki(options: ScaffoldOptions): Map<string, string> {
   const now = options.now ?? new Date();
-  const root = normalizePath(options.root ?? "wiki");
+  const root = normalizePath(options.root ?? DEFAULT_CONFIG.root) || DEFAULT_CONFIG.root;
   const visibility: Visibility = options.defaultVisibility ?? "private";
   const config: WikiConfig = {
+    format: FORMAT,
     title: options.title,
     root,
     library: normalizePath(options.library ?? DEFAULT_CONFIG.library),
     discussions: normalizePath(options.discussions ?? DEFAULT_CONFIG.discussions),
     default_visibility: visibility,
-    folder_name_max_length: 32,
     mastery: { ...DEFAULT_MASTERY },
     extra: {},
   };
@@ -123,45 +123,22 @@ export function scaffoldWiki(options: ScaffoldOptions): Map<string, string> {
 
   const files = new Map<string, string>();
   files.set(CONFIG_PATH, serializeConfig(config));
-  const stamp = isoTimestamp(now);
+  // Identifiers follow the order of the files.
   let tick = now.getTime();
-  files.set(
-    joinPath(root, "index.md"),
-    serializePage({
-      fields: {
-        id: ulid(tick++),
-        type: "category",
-        title: options.title,
-        visibility,
-        created: stamp,
-        updated: stamp,
-      },
-      extra: {},
-      // Its description, written by Eugenia, sums up the knowledge of the wiki.
-      body: "",
-    }),
-  );
+  const next = (): { now: Date } => ({ now: new Date(tick++) });
+  // (Their descriptions, written by Eugenia, will sum up what they contain.)
+  const wiki = Category.make({ title: options.title, visibility }, next());
+  files.set(joinPath(root, "index.md"), wiki.toString());
   const taken = new Set<string>();
-  for (const category of options.categories ?? DEFAULT_CATEGORIES) {
-    const name = folderNameFor(category, taken, config.folder_name_max_length);
+  for (const title of options.categories ?? DEFAULT_CATEGORIES) {
+    const name = Category.folder_name(title, taken);
     taken.add(name);
-    files.set(
-      joinPath(root, name, "index.md"),
-      serializePage({
-        fields: {
-          id: ulid(tick++),
-          type: "category",
-          title: category,
-          visibility,
-          created: stamp,
-          updated: stamp,
-        },
-        extra: {},
-        body: "",
-      }),
-    );
+    const category = Category.make({ title, visibility }, next());
+    files.set(joinPath(root, name, "index.md"), category.toString());
   }
-  if (root !== "") files.set("README.md", readme(config));
+  const library = Library.make({ title: LIBRARY_TITLE, visibility }, next());
+  files.set(joinPath(config.library, "index.md"), library.toString());
+  files.set("README.md", readme(config));
   if (options.publicRepo) {
     const workflowOptions: { actionRef?: string; branch?: string } = {};
     if (options.actionRef) workflowOptions.actionRef = options.actionRef;

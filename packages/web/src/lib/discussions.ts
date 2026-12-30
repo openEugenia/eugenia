@@ -4,7 +4,6 @@ import {
   children,
   dirname,
   encodeLinkPath,
-  parseSectionId,
   relativePath,
   type WikiNode,
   type WikiTree,
@@ -62,8 +61,7 @@ export function portableLinks(
   discussionById?: ReadonlyMap<string, { path: string }>,
 ): string {
   return text.replace(/\]\(eugenia:([^)\s]+)\)/g, (match, id: string) => {
-    const section = parseSectionId(id);
-    const target = tree.nodes.get(section ? section.sourceId : id);
+    const target = tree.nodes.get(tree.sections.get(id)?.sourceId ?? id);
     const file = target?.indexPath ?? discussionById?.get(id)?.path;
     return file ? `](${encodeLinkPath(relativePath(dirname(fromFile), file))})` : match;
   });
@@ -77,7 +75,7 @@ export function elementLink(
 ): { href: string; title: string } | undefined {
   const node = tree.nodes.get(id);
   if (node) return { href: href({ name: "node", id }), title: node.title };
-  const section = parseSectionId(id);
+  const section = tree.sections.get(id);
   const source = section ? tree.nodes.get(section.sourceId) : undefined;
   if (section && source) {
     return {

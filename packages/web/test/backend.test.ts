@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { gitBlobSha } from "@openeugenia/core";
-import { OwnerBackend, pushCommit } from "../src/lib/backend.ts";
+import { AnonymousBackend, OwnerBackend, pushCommit } from "../src/lib/backend.ts";
 import type { Snapshot } from "../src/lib/db.ts";
 import { emptyPending, queueCommit, stageChanges } from "../src/lib/pending.ts";
 
@@ -140,5 +140,59 @@ describe("saving to the repository", () => {
         await gitBlobSha("B changed elsewhere"),
       );
     }
+  });
+});
+
+describe("reading a public wiki", () => {
+  /** What a public repository serves: its files, and their list in `.notes/index.json`. */
+  async function published(texts: Record<string, string>, index: Record<string, unknown>) {
+    const files = await Promise.all(
+      Object.entries(texts).map(async ([path, text]) => ({ path, sha: await gitBlobSha(text) })),
+    );
+    const list = JSON.stringify({ format: "eugenia-index", generated: "", files, ...index });
+    const asked: string[] = [];
+    const backend = new AnonymousBackend({ owner: "alice", name: "wiki" }, (async (
+      input: RequestInfo | URL,
+    ) => {
+      const path = decodeURIComponent(
+        new URL(String(input)).pathname.split("/").slice(4).join("/"),
+      );
+      asked.push(path);
+      const text = path === ".notes/index.json" ? list : texts[path];
+      return new Response(text ?? "Not found", { status: text === undefined ? 404 : 200 });
+    }) as typeof fetch);
+    return { backend, asked };
+  }
+
+  it("reads the list of the files and their texts at once", async () => {
+    const texts = { "wiki/index.md": "---\nid: r\ntype: category\ntitle: Wiki\n---\n" };
+    const { backend, asked } = await published(texts, { version: 5, texts });
+    const snapshot = await backend.fetchSnapshot();
+    expect(snapshot.texts).toEqual(texts);
+    expect(asked).toEqual([".notes/index.json"]);
+  });
+
+  it("converts what an earlier version published, without writing it anywhere", async () => {
+    const { backend } = await published(
+      {
+        ".notes/config.yml": 'format: 2\ntitle: Old\nroot: ""\n',
+        "index.md": "---\nid: 01M6B5CJM0EDQQYQ3XR5ZN1ACK\ntitle: Old\n---\n![Moon](moon.png)\n",
+        "moon.png": "(image)",
+        "library/book/index.md":
+          "---\nid: 01M6G9KPP03D31H8CGR4EZWQ50\ntype: source\nkind: web\ntitle: Site\n---\n",
+      },
+      { version: 4 },
+    );
+    const { files, texts, origins } = await backend.fetchSnapshot();
+    expect(files.map((f) => f.path).sort()).toEqual([
+      ".notes/config.yml",
+      "library/book/index.md",
+      "library/index.md",
+      "wiki/index.md",
+      "wiki/moon.png",
+    ]);
+    expect(texts!["library/book/index.md"]).toMatch(/type: reference\n[^]*kind: website/);
+    // An image is read where the repository has it.
+    expect(origins).toEqual({ "wiki/moon.png": "moon.png" });
   });
 });

@@ -254,61 +254,62 @@ describe("reasoning models (content in chunks)", () => {
 
 describe("search in the common hierarchy", async () => {
   const source: Record<string, string> = {
-    ".notes/config.yml": "title: Test\nroot: wiki/\n",
-    "wiki/index.md": "---\nid: R\ntitle: Root\nvisibility: public\n---\n",
-    "wiki/religion/index.md": "---\nid: REL\ntitle: Religion\nvisibility: public\n---\n",
+    ".notes/config.yml": "format: 3\ntitle: Test\nroot: wiki/\n",
+    "wiki/index.md": "---\nid: R\ntype: category\ntitle: Root\nvisibility: public\n---\n",
+    "wiki/religion/index.md":
+      "---\nid: REL\ntype: category\ntitle: Religion\nvisibility: public\n---\n",
     "wiki/religion/lilith/index.md":
       "---\nid: K\ntype: knowledge\ntitle: Lilith\nvisibility: public\n---\n\n**Lilith** is a demon.\n",
     "library/article/index.md":
-      "---\nid: SRC\ntype: source\ntitle: Article on Lilith\ncategory: REL\nvisibility: public\n---\n\nFull text.\n",
+      "---\nid: SRC\ntype: reference\ntitle: Article on Lilith\ncategory: REL\nvisibility: public\n---\n\nFull text.\n",
     "library/secret/index.md":
-      "---\nid: SEC\ntype: source\ntitle: Secret\ncategory: REL\n---\n\nHidden.\n",
-    "discussions/2026-01-01-1000-chat.md":
-      "---\nid: D\ntype: discussion\ntitle: Chat\nabout: K\n---\n\n## user · 2026-01-01T10:00:00Z\nIs Lilith a demon?\n",
-    "discussions/2026-01-01-1100-quiz.md":
-      "---\nid: Q\ntype: discussion\nkind: quiz\ntitle: Quiz\nscope_node: REL\n---\n",
+      "---\nid: SEC\ntype: reference\ntitle: Secret\ncategory: REL\n---\n\nHidden.\n",
+    "discussions/2026-01-01-1000-chat/index.md":
+      "---\nid: D\ntype: discussion\ntitle: Chat\nabout: K\n---\n",
+    "discussions/2026-01-01-1000-chat/1/index.md":
+      "---\nid: D1\ntype: message\nauthor: user\n---\n\nIs Lilith a demon?\n",
+    "discussions/2026-01-01-1100-quiz/index.md":
+      "---\nid: Q\ntype: quiz\ntitle: Quiz\nabout: REL\n---\n",
   };
-  // The index of the article, written like the app does: one page per node.
+  // The index of the article, written like the app does: one node per section.
   const before = await Promise.all(
     Object.entries(source).map(async ([path, text]) => ({ path, sha: await gitBlobSha(text) })),
   );
   const unindexed = await loadWiki({ files: before, readText: async (p) => source[p]! });
-  const index = sourceIndexChanges(
-    { config: unindexed.config, files: unindexed.files },
-    unindexed.tree.nodes.get("SRC")!,
-    {
-      model: "m",
-      textSha: "x",
-      root: {
-        name: "Article on Lilith",
-        description: "From Mesopotamia to astrology.",
-        knowledge: [],
-        children: [
-          {
-            name: "Origins",
-            description: "Lilith comes from Mesopotamia.",
-            knowledge: [
-              {
-                title: "Mesopotamian origin",
-                statement: "**Lilith** comes from Mesopotamia.",
-                question: "Where does Lilith come from?",
-                answer: "Mesopotamia",
-              },
-            ],
-            children: [leaf("Lilitu", "Wind demons.")],
-          },
-          leaf("Black Moon", "The apogee of the Moon."),
-        ],
-      },
+  const index = await sourceIndexChanges(unindexed, unindexed.tree.nodes.get("SRC")!, {
+    model: "m",
+    text: "Full text.",
+    root: {
+      name: "Article on Lilith",
+      description: "From Mesopotamia to astrology.",
+      knowledge: [],
+      children: [
+        {
+          name: "Origins",
+          description: "Lilith comes from Mesopotamia.",
+          knowledge: [
+            {
+              title: "Mesopotamian origin",
+              statement: "**Lilith** comes from Mesopotamia.",
+              question: "Where does Lilith come from?",
+              answer: "Mesopotamia",
+            },
+          ],
+          children: [leaf("Lilitu", "Wind demons.")],
+        },
+        leaf("Black Moon", "The apogee of the Moon."),
+      ],
     },
-  );
+  });
   for (const change of index) if (change.op === "write") source[change.path] = change.content;
   const files = await Promise.all(
     Object.entries(source).map(async ([path, text]) => ({ path, sha: await gitBlobSha(text) })),
   );
   const readText = async (path: string): Promise<string> => source[path]!;
   const wiki = await loadWiki({ files, readText });
-  const view = { config: wiki.config, tree: wiki.tree, files: wiki.files, readText };
+  const view = wiki;
+  /** Identifiers of the sections, by their place in the index. */
+  const S = Object.fromEntries([...wiki.tree.sections].map(([id, { key }]) => [key, id]));
   const hierarchy = buildHierarchy(
     wiki.tree,
     [...wiki.discussions].map(([path, meta]) => ({ path, meta })),
@@ -326,20 +327,18 @@ describe("search in the common hierarchy", async () => {
     expect(children[1]!.description).toBe("From Mesopotamia to astrology.");
     expect((await navigator.children("K")).map((c) => c.id)).toEqual(["D"]);
     expect((await navigator.children("SRC")).map((c) => `${c.id} ${c.title}`)).toEqual([
-      "SRC#origins Origins",
-      "SRC#black-moon Black Moon",
+      `${S["origins"]} Origins`,
+      `${S["black-moon"]} Black Moon`,
     ]);
-    expect((await navigator.children("SRC#origins")).map((c) => c.id)).toEqual([
-      "SRC#origins/lilitu",
-    ]);
+    expect((await navigator.children(S.origins!)).map((c) => c.id)).toEqual([S["origins/lilitu"]!]);
     // The content of a section includes the knowledge it proposes.
-    expect(await navigator.content("SRC#origins")).toBe(
+    expect(await navigator.content(S.origins!)).toBe(
       "Lilith comes from Mesopotamia.\n\nKey facts:\n- Lilith comes from Mesopotamia.\n\nSubsections: Lilitu.",
     );
     expect(await navigator.content("SRC")).toContain("Summary of the source (from its index)");
     expect(await navigator.content("SRC")).not.toContain("Full text.");
     expect(await navigator.content("D")).toBe("Chat\n\nUser: Is Lilith a demon?");
-    expect(await navigator.resolve("SRC#origins/lilitu")).toMatchObject({
+    expect(await navigator.resolve(S["origins/lilitu"]!)).toMatchObject({
       title: "Lilitu",
       type: "section",
       path: ["Root", "Religion", "Article on Lilith", "Origins"],
@@ -360,7 +359,7 @@ describe("search in the common hierarchy", async () => {
     const navigator = treeNavigator(view, "private", { hierarchy });
     const provider = new FakeProvider({
       json: [{ explore: [], read: [], enough: true }],
-      text: ["Lilith comes from [Origins](eugenia:SRC#origins). [Unread](eugenia:K)"],
+      text: [`Lilith comes from [Origins](eugenia:${S["origins"]}). [Unread](eugenia:K)`],
     });
     const events: AskEvent[] = [];
     for await (const event of askTree(
@@ -370,7 +369,7 @@ describe("search in the common hierarchy", async () => {
         scopeId: "R",
         navigator,
         candidates: [
-          { id: "SRC#origins", score: 0.82 },
+          { id: S.origins!, score: 0.82 },
           { id: "Q", score: 0.8 },
         ],
         autoRead: 1,
@@ -378,21 +377,21 @@ describe("search in the common hierarchy", async () => {
     ))
       events.push(event);
     expect(events.slice(0, 2)).toEqual([
-      { type: "found", ids: ["SRC#origins"] },
-      { type: "read", ids: ["SRC#origins"] },
+      { type: "found", ids: [S.origins!] },
+      { type: "read", ids: [S.origins!] },
     ]);
     const exploration = provider.calls[0]!.messages[0]!.content;
     expect(exploration).toContain(
-      "- SRC#origins | Origins | section | has children | in: Root › Religion › Article on Lilith | found by meaning (82%)",
+      `- ${S["origins"]} | Origins | section | has children | in: Root › Religion › Article on Lilith | found by meaning (82%)`,
     );
     expect(exploration).toContain(
-      "### Origins (section, SRC#origins)\nIn: Root › Religion › Article on Lilith",
+      `### Origins (section, ${S["origins"]})\nIn: Root › Religion › Article on Lilith`,
     );
     expect(provider.calls[1]!.system).toContain("using only what you have read");
     expect(events.at(-1)).toMatchObject({
       type: "done",
-      cited: ["SRC#origins"],
-      consulted: ["SRC#origins"],
+      cited: [S.origins!],
+      consulted: [S.origins!],
     });
   });
 
@@ -436,22 +435,22 @@ describe("search in the common hierarchy", async () => {
     const provider = new FakeProvider({
       json: [
         // A section can only be read once its source has been explored.
-        { explore: ["SRC"], read: ["SRC#black-moon"], enough: false },
-        { explore: [], read: ["SRC#black-moon"], enough: true },
+        { explore: ["SRC"], read: [S["black-moon"]!], enough: false },
+        { explore: [], read: [S["black-moon"]!], enough: true },
       ],
     });
     const knowledge = await gatherKnowledge(
       { provider },
       { question: "Black Moon?", scopeId: "REL", navigator, maxRounds: 2 },
     );
-    expect(knowledge.map((k) => k.id)).toEqual(["SRC#black-moon"]);
+    expect(knowledge.map((k) => k.id)).toEqual([S["black-moon"]!]);
     expect(knowledge[0]!.path).toEqual(["Root", "Religion", "Article on Lilith"]);
     const request: GenerateRequest = discussionRequest(
       { provider },
       { related: [], knowledge, history: [{ role: "user", content: "Black Moon?" }] },
     );
     expect(request.system).toContain("based only on the user's wiki");
-    expect(request.system).toContain("<knowledge>\n### Black Moon (section, SRC#black-moon)");
+    expect(request.system).toContain(`<knowledge>\n### Black Moon (section, ${S["black-moon"]})`);
     const empty = discussionRequest({ provider }, { related: [], history: [] });
     expect(empty.system).toContain("(nothing found in the wiki for this message)");
   });

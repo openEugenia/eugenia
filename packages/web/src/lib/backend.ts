@@ -1,14 +1,15 @@
 /**
  * Repository access according to the mode (§7, §10):
  * - owner: private repository through the GitHub API (read and write);
- * - anonymous: public repository through `index.json`, then the Markdown files (read only).
+ * - anonymous: public repository through `index.json`, which has the texts (read only).
  */
 import {
   CONFIG_PATH,
+  gitBlobSha,
   INDEX_JSON_PATH,
-  discussionsFromIndex,
   isWikiIndex,
-  metasFromIndex,
+  migrateWiki,
+  needsMigration,
   parseConfig,
   type RepoFile,
 } from "@openeugenia/core";
@@ -130,6 +131,44 @@ export async function resolveSource(
   };
 }
 
+/** Files whose text says what the wiki is, and what a conversion changes. */
+export function textFiles(files: Iterable<RepoFile>): RepoFile[] {
+  return [...files].filter(({ path }) => /\.md$|^\.notes\/|\/_embeddings?\.json$/.test(path));
+}
+
+/**
+ * What a wiki of an earlier format becomes once converted, for those who can only read it: its
+ * repository does not change.
+ */
+async function readConverted(
+  snapshot: Snapshot,
+  readBlobs: (files: readonly RepoFile[]) => Promise<Map<string, string>>,
+): Promise<Snapshot> {
+  const files = new Map(snapshot.files.map((file) => [file.path, file]));
+  const configFile = files.get(CONFIG_PATH);
+  const config = configFile && (await readBlobs([configFile])).get(configFile.sha);
+  if (!needsMigration(config, files.keys())) return snapshot;
+  const blobs = await readBlobs(textFiles(files.values()));
+  const { changes } = await migrateWiki({
+    files: files.values(),
+    readText: async (path) => blobs.get(files.get(path)!.sha)!,
+  });
+  const texts: Record<string, string> = {};
+  const origins: Record<string, string> = {};
+  const kept = new Set(changes.flatMap((c) => (c.op === "delete" ? [] : [c.path])));
+  for (const change of changes) {
+    const { op, path } = change;
+    if (op === "write") {
+      files.set(path, { path, sha: await gitBlobSha(change.content) });
+      texts[path] = change.content;
+    } else if (op === "copy") {
+      files.set(path, { path, sha: change.sha });
+      origins[path] = change.from;
+    } else if (op === "delete" && !kept.has(path)) files.delete(path);
+  }
+  return { ...snapshot, files: [...files.values()], texts, origins };
+}
+
 /** Reading and writing of a repository for a given mode. */
 export interface Backend {
   readonly mode: Mode;
@@ -175,7 +214,11 @@ export class OwnerBackend implements Backend {
       return { ...previous, ...base, headSha: head };
     const treeSha = await this.gh.getCommitTree(source, head);
     const files = await this.gh.getTree(source, treeSha);
-    return { ...base, headSha: head, treeSha, files };
+    const snapshot = { ...base, headSha: head, treeSha, files };
+    // (An owner who can write converts the wiki in its repository.)
+    return this.resolved.canWrite
+      ? snapshot
+      : readConverted(snapshot, (wanted) => this.readBlobs(wanted));
   }
 
   async readBlobs(files: readonly RepoFile[]): Promise<Map<string, string>> {
@@ -224,15 +267,16 @@ export class AnonymousBackend implements Backend {
       throw new SourceError(`${INDEX_JSON_PATH} is unreadable in ${repoLabel(this.source)}.`);
     }
     if (!isWikiIndex(index)) throw new SourceError(`${INDEX_JSON_PATH} is not an Eugenia index.`);
-    return {
+    const snapshot: Snapshot = {
       repo: repoKey(this.source),
       mode: "anonymous",
       branch: "HEAD",
       files: index.files,
-      metas: Object.fromEntries(metasFromIndex(index)),
-      discussions: Object.fromEntries(discussionsFromIndex(index)),
       fetchedAt: new Date().toISOString(),
     };
+    return "texts" in index
+      ? { ...snapshot, texts: index.texts }
+      : readConverted(snapshot, (wanted) => this.readBlobs(wanted));
   }
 
   async readBlobs(files: readonly RepoFile[]): Promise<Map<string, string>> {

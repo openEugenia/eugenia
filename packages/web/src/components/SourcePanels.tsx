@@ -108,7 +108,6 @@ export const INDEX_STATUS_LABELS: Record<SourceIndexStatus, string> = {
   current: "Up to date",
   stale: "The source changed since it was indexed",
   missing: "Not indexed",
-  invalid: "Unreadable index",
 };
 
 /** Progress of the indexing of a source, if it is queued or running. */
@@ -298,7 +297,7 @@ export function SourceIndexPanel({ node }: { node: WikiNode }) {
   const editable = useCanEdit();
   const settings = useSettings((s) => s.settings);
   const job = useTasks((s) => s.tasks[node.id]);
-  const { index, loading } = useSourceIndex(node);
+  const { index } = useSourceIndex(node);
   const [status, setStatus] = useState<SourceIndexStatus | null>(null);
 
   useEffect(() => {
@@ -355,8 +354,7 @@ export function SourceIndexPanel({ node }: { node: WikiNode }) {
           </p>
         )
       )}
-      {loading && !index && <Spinner small label="Loading the index" />}
-      {!index && !loading && !job && (
+      {!index && !job && (
         <p className="muted small">
           An index describes the whole content of a source as a tree of knowledge, browsed like your
           wiki, and proposes the knowledge worth extracting. Eugenia answers your questions from it,

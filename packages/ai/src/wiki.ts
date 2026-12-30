@@ -17,16 +17,14 @@ import {
   isSearchableDiscussion,
   markdownToText,
   needsSummary,
-  readDiscussionIn,
+  readDiscussion,
   parseFlashcardBody,
   parseKnowledgeBody,
   parsePage,
-  parseSectionId,
   readSourceIndex,
   parseSummary,
   PROMPTS_DIR,
   scopedChildren,
-  sectionId,
   type ExtractionPlan,
   type Hierarchy,
   type KnowledgeCandidate,
@@ -206,18 +204,14 @@ export function treeNavigator(
   const visible = (node: WikiNode): boolean => scope === "private" || node.isPublic;
   const visibleDiscussion = (d: PlacedDiscussion): boolean =>
     isSearchableDiscussion(d.meta) && (scope === "private" || d.meta.visibility === "public");
-  const indexes = new Map<string, Promise<SourceIndexNode | null>>();
-  const indexOf = (source: WikiNode): Promise<SourceIndexNode | null> => {
-    if (!source.sourceIndex?.root) return Promise.resolve(null);
-    let loaded = indexes.get(source.id);
-    if (!loaded) {
-      loaded = readSourceIndex(view, source).then(
-        (doc) => doc?.root ?? null,
-        () => null,
-      );
-      indexes.set(source.id, loaded);
+  const indexes = new Map<string, SourceIndexNode | null>();
+  const indexOf = (source: WikiNode): SourceIndexNode | null => {
+    let index = indexes.get(source.id);
+    if (index === undefined) {
+      index = source.sourceIndex?.root ? (readSourceIndex(view, source)?.root ?? null) : null;
+      indexes.set(source.id, index);
     }
-    return loaded;
+    return index;
   };
   const discussionsAt = (id: string): PlacedDiscussion[] =>
     (hierarchy.discussionsAt.get(id) ?? []).filter(visibleDiscussion);
@@ -235,7 +229,7 @@ export function treeNavigator(
     let description = node.description;
     let hasChildren = kids.length > 0 || discussionsAt(node.id).length > 0;
     if (node.type === "source") {
-      const index = await indexOf(node);
+      const index = indexOf(node);
       if (index?.description) description = index.description;
       hasChildren ||= (index?.children.length ?? 0) > 0;
     }
@@ -259,7 +253,7 @@ export function treeNavigator(
   };
   const sectionEntry = (source: WikiNode, node: SourceIndexNode, path?: string[]): TreeEntry => {
     const entry: TreeEntry = {
-      id: sectionId(source.id, node.key),
+      id: node.id,
       title: node.name,
       type: "section",
       hasChildren: node.children.length > 0,
@@ -280,13 +274,13 @@ export function treeNavigator(
     return entry;
   };
   /** Source and node of a section, if visible. */
-  const section = async (
+  const section = (
     id: string,
-  ): Promise<{ source: WikiNode; index: SourceIndexNode; node: SourceIndexNode } | undefined> => {
-    const ref = parseSectionId(id);
+  ): { source: WikiNode; index: SourceIndexNode; node: SourceIndexNode } | undefined => {
+    const ref = tree.sections.get(id);
     const source = ref ? tree.nodes.get(ref.sourceId) : undefined;
     if (!ref || !source || source.type !== "source" || !visible(source)) return undefined;
-    const index = await indexOf(source);
+    const index = indexOf(source);
     const node = index ? findIndexNode(index, ref.key) : undefined;
     return index && node ? { source, index, node } : undefined;
   };
@@ -311,7 +305,7 @@ export function treeNavigator(
     async resolve(id) {
       const node = tree.nodes.get(id);
       if (node) return visible(node) && !node.virtual ? pageEntry(node, true) : undefined;
-      const found = await section(id);
+      const found = section(id);
       if (found) {
         // Enclosing sections, between the source and the section.
         const between = indexAncestry(found.index, found.node.key).slice(1, -1);
@@ -322,20 +316,20 @@ export function treeNavigator(
       return d ? discussionEntry(d, true) : undefined;
     },
     async children(id) {
-      const found = await section(id);
+      const found = section(id);
       if (found) return found.node.children.map((child) => sectionEntry(found.source, child));
       const node = tree.nodes.get(id);
       if (!node || !visible(node)) return [];
       const out: TreeEntry[] = await Promise.all(navigable(node).map((n) => pageEntry(n, false)));
       if (node.type === "source") {
-        const index = await indexOf(node);
+        const index = indexOf(node);
         for (const child of index?.children ?? []) out.push(sectionEntry(node, child));
       }
       for (const d of discussionsAt(node.id)) out.push(discussionEntry(d, false));
       return out;
     },
     async content(id) {
-      const found = await section(id);
+      const found = section(id);
       if (found) {
         const { node } = found;
         const subsections = node.children.map((c) => c.name);
@@ -350,11 +344,11 @@ export function treeNavigator(
           .join("\n\n");
       }
       const d = discussion(id);
-      if (d) return discussionText(await readDiscussionIn(view, d.path));
+      if (d) return discussionText(readDiscussion(view, d.path));
       const node = tree.nodes.get(id);
       if (!node || !visible(node)) return "";
       if (node.type === "source") {
-        const index = await indexOf(node);
+        const index = indexOf(node);
         if (index) {
           const doc = parsePage(await view.readText(node.indexPath));
           const f = doc.fields;

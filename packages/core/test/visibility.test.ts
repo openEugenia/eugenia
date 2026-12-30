@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   applyVisibility,
-  buildTree,
   makePrivateAssignments,
   makePublicAloneAssignments,
   makePublicAssignments,
-  pageMeta,
   planMakePublic,
 } from "../src/index.ts";
 import { applyChanges, CONFIG, memoryWiki, page } from "./helpers.ts";
@@ -84,20 +82,10 @@ describe("visibility", async () => {
     expect(publicIds(k).sort()).toEqual(["A", "B", "F", "K", "R"]);
   });
 
-  it("a new tree computation stays consistent with the metadata", () => {
-    const metas = new Map([["wiki/index.md", pageMeta(FILES["wiki/index.md"])]]);
-    const tree = buildTree({
-      config: wiki.config,
-      files: [{ path: "wiki/index.md", sha: "x" }],
-      metas,
-    });
-    expect(tree.nodes.get("R")!.visibility).toBe("private");
-  });
-
   it("makes a source public without touching the library root", async () => {
     const files = {
       ...FILES,
-      "library/book/index.md": page({ id: "L", type: "source", title: "Book" }),
+      "library/book/index.md": page({ id: "L", type: "reference", title: "Book" }),
     };
     const w = await memoryWiki(files);
     expect(planMakePublic(w.tree, "L").privateAncestors).toEqual([]);

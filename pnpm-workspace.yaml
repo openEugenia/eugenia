@@ -1,5 +1,7 @@
 packages:
   - packages/*
+  # The library Eugenia is built on: a git submodule (https://github.com/openEugenia/MooD).
+  - mood
 
 onlyBuiltDependencies:
   - esbuild

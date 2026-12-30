@@ -1,37 +1,41 @@
 /**
- * Index of a source (§8.6): a knowledge tree that describes the whole content of the source,
- * generated once by a model, then read at low cost — by going down from the root to the
- * relevant sections (tree search), or by comparing the meaning of a question with each section
- * (exhaustive search, with the embeddings of `_index/_embeddings.json`).
+ * Index of a source: a tree of sections that says what the source says, made once by a model, then
+ * read at low cost — by going down from the root to the relevant sections, or by comparing the
+ * meaning of a question with each section. The sections are nodes, in the `_index/` folder of the
+ * source, whose `index.md` sums up the whole.
  *
- * The index is stored like the wiki: a folder per node, each with an `index.md`, in the
- * `_index/` folder of the source. The root (`_index/index.md`) sums up the source; the other
- * nodes are its **sections**, addressed by their folder path (`origins/lilitu`). Each node can
- * propose **knowledge to extract**: atomic statements with a first flashcard, ready for the
- * extraction (§8.1).
+ * Beside the source and beside each section, `_knowledge.md` holds the **knowledge to extract**
+ * from it: atomic statements with a first flashcard, ready for the extraction.
  *
  * ```
  * library/article-on-lilith/
  *   index.md                     the source
+ *   _knowledge.md                knowledge to extract from the source as a whole
  *   _index/
- *     index.md                   root of the index (model, fingerprint of the text, summary)
- *     _embeddings.json           embeddings of the sections (never published)
+ *     index.md                   what the source says (with the model, and what it read)
  *     origins/
  *       index.md                 a section
+ *       _knowledge.md            knowledge to extract from this section
  *       lilitu/index.md          a subsection
  * ```
  */
-import { asNumber, asString, parseDocument, serializeDocument } from "./frontmatter.ts";
+import {
+  MarkdownDocument,
+  parseDerived,
+  Reference,
+  Section,
+  type Node,
+  type Outline,
+  type Repository,
+} from "@openeugenia/mood";
 import type { WikiView } from "./operations.ts";
-import { parsePage } from "./pages.ts";
-import { dirname, isReservedName, joinPath } from "./paths.ts";
-import { gitBlobSha } from "./sha.ts";
-import { folderNameFor } from "./slug.ts";
-import { isoTimestamp } from "./time.ts";
-import { INDEX_EMBEDDINGS_FILE, SOURCE_INDEX_DIR, type WikiNode } from "./tree.ts";
+import { changesOf } from "./repository.ts";
+import { gitBlobSha, isoTimestamp, joinPath, shortSha } from "./text.ts";
+import { getNode, moodNode, sectionKey, SOURCE_INDEX_DIR, type WikiNode } from "./tree.ts";
 import type { FileChange } from "./types.ts";
 
-export const KNOWLEDGE_HEADING = "Knowledge to extract";
+/** Knowledge to extract from the node of the same folder. */
+export const PROPOSALS_FILE = "_knowledge.md";
 
 /** Knowledge proposed by the index: an atomic statement and its first flashcard. */
 export interface KnowledgeCandidate {
@@ -55,6 +59,8 @@ export interface KnowledgeNode {
 
 /** Node of a stored index. */
 export interface SourceIndexNode {
+  /** Identifier of the section (of the source, for the root). */
+  id: string;
   /** Folder path relative to `_index` (`""` for the root). */
   key: string;
   name: string;
@@ -66,43 +72,21 @@ export interface SourceIndexNode {
 export interface SourceIndexDocument {
   /** Model that generated the index. */
   model: string;
-  /** Fingerprint (git blob SHA, 7 characters) of the text of the source that was indexed. */
-  textSha: string;
   generated: string;
   root: SourceIndexNode;
 }
 
-/** `missing`: no index; `stale`: the text of the source changed since; `invalid`: unreadable. */
-export type SourceIndexStatus = "current" | "stale" | "missing" | "invalid";
-
-/** Separator between the identifier of a source and the path of one of its sections. */
-export const SECTION_SEPARATOR = "#";
+/** `stale`: the text of the source changed since. */
+export type SourceIndexStatus = "current" | "stale" | "missing";
 
 export function sourceIndexDir(node: Pick<WikiNode, "path">): string {
   return joinPath(node.path, SOURCE_INDEX_DIR);
 }
 
-export function sourceIndexEmbeddingsPath(node: Pick<WikiNode, "path">): string {
-  return joinPath(node.path, SOURCE_INDEX_DIR, INDEX_EMBEDDINGS_FILE);
-}
-
-/**
- * Text of a source sent to the model to index it: its title, authors and date, then its content
- * in Markdown (headings show the plan of the source, which the tree follows). The URL is left
- * out: it adds nothing to the content, and would invite the model to recall the page instead of
- * reading the text.
- */
-export function sourceIndexText(indexContent: string): string {
-  const doc = parsePage(indexContent);
-  const f = doc.fields;
-  const head = [`# ${f.title}`];
-  if (f.authors?.length) head.push(`Authors: ${f.authors.join(", ")}`);
-  if (f.published) head.push(`Published: ${f.published}`);
-  return `${head.join("\n")}\n\n${doc.body.trim()}`.trim();
-}
-
-export async function sourceIndexTextSha(text: string): Promise<string> {
-  return (await gitBlobSha(text)).slice(0, 7);
+function referenceOf(view: { repository: Repository }, source: Pick<WikiNode, "path">): Reference {
+  const node = moodNode(view, source);
+  if (!(node instanceof Reference)) throw new Error(`No source in "${source.path}".`);
+  return node;
 }
 
 const oneLine = (text: unknown): string =>
@@ -140,268 +124,157 @@ export function normalizeKnowledgeTree(node: KnowledgeNode): KnowledgeNode {
 }
 
 // ---------------------------------------------------------------------------
-// Pages of the index
+// Knowledge to extract
 // ---------------------------------------------------------------------------
 
-function serializeKnowledge(knowledge: readonly KnowledgeCandidate[]): string {
-  if (knowledge.length === 0) return "";
-  const items = knowledge.map((k) =>
-    [`### ${k.title}`, k.statement, "", `- Question: ${k.question}`, `- Answer: ${k.answer}`].join(
-      "\n",
-    ),
-  );
-  return `## ${KNOWLEDGE_HEADING}\n\n${items.join("\n\n")}`;
-}
-
-/** Description and knowledge to extract of the body of an index page. */
-export function parseIndexBody(body: string): {
-  description: string;
-  knowledge: KnowledgeCandidate[];
-} {
-  const lines = body.split(/\r?\n/);
-  const at = lines.findIndex((l) =>
-    new RegExp(`^##\\s+${KNOWLEDGE_HEADING}\\s*$`, "i").test(l.trim()),
-  );
-  const description = (at < 0 ? lines : lines.slice(0, at)).join("\n").trim();
-  const knowledge: KnowledgeCandidate[] = [];
-  if (at >= 0) {
-    let current: { title: string; lines: string[] } | null = null;
-    const flush = (): void => {
-      if (!current) return;
-      const statement: string[] = [];
-      let question = "";
-      let answer = "";
-      for (const line of current.lines) {
-        const q = /^\s*[-*]\s*Question\s*:\s*(.*)$/i.exec(line);
-        const a = /^\s*[-*]\s*(?:Expected answer|Answer)\s*:\s*(.*)$/i.exec(line);
-        if (q) question = q[1]!.trim();
-        else if (a) answer = a[1]!.trim();
-        else statement.push(line);
-      }
-      const candidate = cleanCandidate({
-        title: current.title,
-        statement: statement.join("\n"),
-        question,
-        answer,
-      });
-      if (candidate) knowledge.push(candidate);
-    };
-    for (const line of lines.slice(at + 1)) {
-      const heading = /^###\s+(.+?)\s*$/.exec(line);
-      if (heading) {
-        flush();
-        current = { title: heading[1]!, lines: [] };
-      } else if (current) {
-        current.lines.push(line);
-      }
-    }
-    flush();
-  }
-  return { description, knowledge };
-}
-
-function serializeIndexPage(
-  fields: Record<string, unknown>,
-  node: Pick<KnowledgeNode, "description" | "knowledge">,
-): string {
-  const body = [node.description.trim(), serializeKnowledge(node.knowledge ?? [])]
-    .filter(Boolean)
+export function serializeProposals(knowledge: readonly KnowledgeCandidate[]): string {
+  return knowledge
+    .map((k) =>
+      [
+        `### ${k.title}`,
+        k.statement,
+        "",
+        `- Question: ${k.question}`,
+        `- Answer: ${k.answer}`,
+      ].join("\n"),
+    )
     .join("\n\n");
-  return serializeDocument(fields, body, [
-    "type",
-    "title",
-    "order",
-    "model",
-    "text_sha",
-    "generated",
-  ]);
+}
+
+export function parseProposals(body: string): KnowledgeCandidate[] {
+  return body
+    .split(/^###\s+/m)
+    .slice(1)
+    .flatMap((item) => {
+      const [title = "", ...lines] = item.split(/\r?\n/);
+      const candidate = { title, statement: "", question: "", answer: "" };
+      for (const line of lines) {
+        const field = /^\s*[-*]\s*(Question|Expected answer|Answer)\s*:\s*(.*)$/i.exec(line);
+        if (!field) candidate.statement += `${line}\n`;
+        else candidate[field[1]!.toLowerCase() === "question" ? "question" : "answer"] = field[2]!;
+      }
+      return cleanCandidate(candidate) ?? [];
+    });
+}
+
+function readProposals(repository: Repository, node: Node): KnowledgeCandidate[] {
+  const file = repository.read(joinPath(node.path, PROPOSALS_FILE));
+  return file === undefined ? [] : parseProposals(MarkdownDocument.parse(file).content);
+}
+
+// ---------------------------------------------------------------------------
+// Reading and writing an index
+// ---------------------------------------------------------------------------
+
+/**
+ * Text of a source sent to the model to index it: its title, authors and date, then its content in
+ * Markdown (headings show the plan of the source, which the tree follows).
+ */
+export function sourceIndexText(
+  view: { repository: Repository },
+  source: Pick<WikiNode, "path">,
+): string {
+  return referenceOf(view, source).indexed_text;
 }
 
 /**
- * Files of a new index (in the `_index/` folder of the source), replacing the previous one: its
- * pages that no longer exist are deleted. The embeddings are kept: their stale sections are
- * recomputed.
+ * Files of a new index of a source, replacing the previous one. A section that is still there keeps
+ * its identifier, and with it the links and discussions about it. `text` is what the model read:
+ * the index is stale if the source changed in the meantime.
  */
 export function sourceIndexChanges(
-  view: Pick<WikiView, "files" | "config">,
-  source: Pick<WikiNode, "path" | "title">,
-  input: { model: string; textSha: string; root: KnowledgeNode; now?: Date },
-): FileChange[] {
-  const dir = sourceIndexDir(source);
+  view: WikiView,
+  source: Pick<WikiNode, "id">,
+  input: { model: string; text: string; root: KnowledgeNode; now?: Date },
+): Promise<FileChange[]> {
+  const { repository } = view;
+  const { model, text, now } = input;
   const root = normalizeKnowledgeTree(input.root);
-  const written = new Map<string, string>();
-  written.set(
-    joinPath(dir, "index.md"),
-    serializeIndexPage(
-      {
-        type: "source-index",
-        title: root.name || source.title,
-        model: input.model,
-        text_sha: input.textSha,
-        generated: isoTimestamp(input.now),
-      },
-      root,
-    ),
-  );
-  const visit = (node: KnowledgeNode, folder: string): void => {
-    const taken = new Set<string>();
-    node.children.forEach((child, i) => {
-      const name = folderNameFor(child.name, taken, view.config.folder_name_max_length);
-      taken.add(name);
-      const path = joinPath(folder, name);
-      written.set(
-        joinPath(path, "index.md"),
-        serializeIndexPage({ type: "section", title: child.name, order: i + 1 }, child),
-      );
-      visit(child, path);
-    });
-  };
-  visit(root, dir);
-  const changes: FileChange[] = [...written].map(([path, content]) => ({
-    op: "write",
-    path,
-    content,
-  }));
-  for (const path of view.files.keys()) {
-    if (path.startsWith(`${dir}/`) && path.endsWith("/index.md") && !written.has(path)) {
-      changes.push({ op: "delete", path });
-    }
-  }
-  // The first format of the index (a JSON file next to the source) is replaced.
-  for (const name of LEGACY_INDEX_FILES) {
-    const path = joinPath(source.path, name);
-    if (view.files.has(path)) changes.push({ op: "delete", path });
-  }
-  return changes;
-}
-
-/** Files of the first format of the index, deleted when the source is indexed again. */
-export const LEGACY_INDEX_FILES: readonly string[] = ["_tree.json", "_tree.embeddings.json"];
-
-/** Pages of the index of a source in a list of paths: `index.md` files of `_index/`. */
-export function sourceIndexPages(
-  paths: Iterable<string>,
-  source: Pick<WikiNode, "path">,
-): string[] {
-  const dir = sourceIndexDir(source);
-  const out: string[] = [];
-  for (const path of paths) {
-    if (!path.startsWith(`${dir}/`) || !path.endsWith("index.md")) continue;
-    const rest = path.slice(dir.length + 1).split("/");
-    if (rest.at(-1) === "index.md" && !rest.slice(0, -1).some(isReservedName)) out.push(path);
-  }
-  return out.sort();
-}
-
-/** Reads the index of a source, or `null` if it has none. Throws if its root is unreadable. */
-export async function readSourceIndex(
-  view: Pick<WikiView, "files" | "readText">,
-  source: Pick<WikiNode, "path">,
-): Promise<SourceIndexDocument | null> {
-  const dir = sourceIndexDir(source);
-  const rootPath = joinPath(dir, "index.md");
-  if (!view.files.has(rootPath)) return null;
-  const pages = sourceIndexPages(view.files.keys(), source);
-  const texts = await Promise.all(pages.map((p) => view.readText(p)));
-  const nodes = new Map<string, SourceIndexNode>();
-  const orders = new Map<SourceIndexNode, number>();
-  let meta: Record<string, unknown> = {};
-  pages.forEach((path, i) => {
-    const doc = parseDocument(texts[i]!);
-    if (path === rootPath) {
-      if (doc.error) throw new Error(doc.error);
-      if (doc.data.type !== "source-index") throw new Error("Unknown index format.");
-      meta = doc.data;
-    }
-    const key = dirname(path) === dir ? "" : dirname(path).slice(dir.length + 1);
-    const { description, knowledge } = parseIndexBody(doc.body);
-    const node: SourceIndexNode = {
-      key,
-      name: asString(doc.data.title)?.trim() || key.split("/").at(-1) || "",
-      description,
-      knowledge,
-      children: [],
-    };
-    nodes.set(key, node);
-    orders.set(node, asNumber(doc.data.order) ?? Number.POSITIVE_INFINITY);
+  const outline = (node: KnowledgeNode): Outline => ({
+    title: node.name,
+    description: node.description,
+    children: node.children.map(outline),
   });
-  // Each node under its parent folder (an intermediate folder without a page is skipped).
-  for (const [key, node] of nodes) {
-    if (key === "") continue;
-    let parent = key;
-    do parent = parent.includes("/") ? parent.slice(0, parent.lastIndexOf("/")) : "";
-    while (parent !== "" && !nodes.has(parent));
-    nodes.get(parent)!.children.push(node);
-  }
-  for (const node of nodes.values()) {
-    node.children.sort((a, b) => orders.get(a)! - orders.get(b)! || a.name.localeCompare(b.name));
-  }
-  const textSha = asString(meta.text_sha);
-  if (!textSha) throw new Error("Index without a text fingerprint.");
-  return {
-    model: asString(meta.model) ?? "",
-    textSha,
-    generated: asString(meta.generated) ?? "",
-    root: nodes.get("")!,
-  };
+  return changesOf(
+    repository,
+    async () => {
+      const reference = referenceOf(view, getNode(view.tree, source.id));
+      const sections = await reference.write_tree_index(outline(root), { model, text });
+      const propose = async (node: Node, from: KnowledgeNode): Promise<void> => {
+        const path = joinPath(node.path, PROPOSALS_FILE);
+        const { knowledge = [] } = from;
+        const attributes = {
+          type: "knowledge-proposals",
+          model,
+          generated_at: isoTimestamp(now),
+          made_from: { [node.id]: shortSha(await gitBlobSha(from.description)) },
+        };
+        const file = MarkdownDocument.create(attributes, serializeProposals(knowledge));
+        repository.write(path, knowledge.length > 0 ? file.toString() : null);
+      };
+      // The sections are in the order of the outline.
+      const visit = async (nodes: readonly Node[], from: KnowledgeNode[]): Promise<void> => {
+        const made = nodes.filter((n) => n.path.includes(`/${SOURCE_INDEX_DIR}/`));
+        for (const [i, node] of made.entries()) {
+          await propose(node, from[i]!);
+          await visit(node.children, from[i]!.children);
+        }
+      };
+      await propose(reference, root);
+      await visit(sections, root.children);
+    },
+    now,
+  );
 }
 
-export function sourceIndexStatus(
-  doc: Pick<SourceIndexDocument, "textSha"> | null | undefined,
-  textSha: string,
-): Exclude<SourceIndexStatus, "invalid"> {
-  if (!doc) return "missing";
-  return doc.textSha === textSha ? "current" : "stale";
-}
-
-/** Model, fingerprint and date of an index: its root page only. */
-export type SourceIndexMeta = Omit<SourceIndexDocument, "root">;
-
-/** Reads the root page of the index of a source, or `null` if it has none. */
-export async function readSourceIndexMeta(
-  view: Pick<WikiView, "files" | "readText">,
+/** Reads the index of a source, or `null` if it has none. */
+export function readSourceIndex(
+  view: { repository: Repository },
   source: Pick<WikiNode, "path">,
-): Promise<SourceIndexMeta | null> {
-  const rootPath = joinPath(sourceIndexDir(source), "index.md");
-  if (!view.files.has(rootPath)) return null;
-  const doc = parseDocument(await view.readText(rootPath));
-  if (doc.error) throw new Error(doc.error);
-  const textSha = asString(doc.data.text_sha);
-  if (doc.data.type !== "source-index" || !textSha) throw new Error("Unknown index format.");
-  return {
-    model: asString(doc.data.model) ?? "",
-    textSha,
-    generated: asString(doc.data.generated) ?? "",
-  };
+): SourceIndexDocument | null {
+  const { repository } = view;
+  const reference = referenceOf(view, source);
+  const file = repository.read(joinPath(sourceIndexDir(source), "index.md"));
+  const stored = file === undefined ? null : parseDerived(file);
+  if (!stored) return null;
+  const read = (node: Node): SourceIndexNode => ({
+    id: node.id,
+    key: node instanceof Section ? sectionKey(node) : "",
+    name: node.title,
+    description: node instanceof Section ? node.content : stored.text,
+    knowledge: readProposals(repository, node),
+    children: node.children.filter((child) => child instanceof Section).map(read),
+  });
+  return { model: stored.model ?? "", generated: stored.generated_at ?? "", root: read(reference) };
 }
 
 export interface SourceIndexState {
   node: WikiNode;
   /** Text of the source to index. */
   text: string;
-  textSha: string;
   status: SourceIndexStatus;
-  /** Model, fingerprint and date of the current index, if readable. */
-  meta?: SourceIndexMeta;
+  /** Model and date of the current index. */
+  meta?: Pick<SourceIndexDocument, "model" | "generated">;
 }
 
-/**
- * State of the index of a source: current, stale (the source changed), missing or unreadable.
- * Only the root page of the index is read.
- */
+/** State of the index of a source: current, stale (the source changed) or missing. */
 export async function sourceIndexState(
-  view: Pick<WikiView, "readText" | "files">,
+  view: { repository: Repository },
   node: WikiNode,
 ): Promise<SourceIndexState> {
-  const text = sourceIndexText(await view.readText(node.indexPath));
-  const textSha = await sourceIndexTextSha(text);
-  try {
-    const meta = await readSourceIndexMeta(view, node);
-    if (!meta) return { node, text, textSha, status: "missing" };
-    return { node, text, textSha, status: sourceIndexStatus(meta, textSha), meta };
-  } catch {
-    return { node, text, textSha, status: "invalid" };
-  }
+  const reference = referenceOf(view, node);
+  const text = reference.indexed_text;
+  const file = view.repository.read(joinPath(sourceIndexDir(node), "index.md"));
+  const stored = file === undefined ? null : parseDerived(file);
+  if (!stored) return { node, text, status: "missing" };
+  const status = await reference.tree_index_status();
+  return {
+    node,
+    text,
+    // (A source whose text was removed since is not the one that was indexed.)
+    status: status === "current" ? "current" : "stale",
+    meta: { model: stored.model ?? "", generated: stored.generated_at ?? "" },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -412,7 +285,7 @@ export async function sourceIndexState(
 export interface SourceSection {
   /** Folder path in the index: `origins/lilitu`. */
   key: string;
-  /** Identifier of the section in the common hierarchy: `<source id>#<key>`. */
+  /** Identifier of the section. */
   id: string;
   name: string;
   description: string;
@@ -420,20 +293,6 @@ export interface SourceSection {
   /** Names of the enclosing sections, from the top. */
   path: string[];
   childKeys: string[];
-}
-
-export function sectionId(sourceId: string, key: string): string {
-  return `${sourceId}${SECTION_SEPARATOR}${key}`;
-}
-
-/** Source and key of a section identifier, or `null` for another identifier. */
-export function parseSectionId(id: string): { sourceId: string; key: string } | null {
-  const i = id.indexOf(SECTION_SEPARATOR);
-  if (i <= 0) return null;
-  const key = id.slice(i + 1);
-  return /^[\p{L}\p{N}_-]+(\/[\p{L}\p{N}_-]+)*$/u.test(key)
-    ? { sourceId: id.slice(0, i), key }
-    : null;
 }
 
 /** Node of a key (`""` = the root). */
@@ -458,13 +317,13 @@ export function indexAncestry(root: SourceIndexNode, key: string): SourceIndexNo
 }
 
 /** All the sections of an index, depth-first (pre-order). */
-export function sourceSections(sourceId: string, root: SourceIndexNode): SourceSection[] {
+export function sourceSections(root: SourceIndexNode): SourceSection[] {
   const out: SourceSection[] = [];
   const visit = (node: SourceIndexNode, path: string[]): void => {
     for (const child of node.children) {
       out.push({
         key: child.key,
-        id: sectionId(sourceId, child.key),
+        id: child.id,
         name: child.name,
         description: child.description,
         knowledge: child.knowledge,
@@ -499,15 +358,4 @@ export function indexKnowledge(
     ...node.knowledge.map((candidate) => ({ key: node.key, section: node.name, candidate })),
     ...node.children.flatMap(indexKnowledge),
   ];
-}
-
-/** Text of a section for its embedding: where it is in the source, then its content. */
-export function sectionEmbeddingText(sourceTitle: string, section: SourceSection): string {
-  return [
-    [sourceTitle, ...section.path, section.name].join(" › "),
-    section.description,
-    ...section.knowledge.map((k) => k.statement),
-  ]
-    .filter((p) => p.trim() !== "")
-    .join("\n\n");
 }

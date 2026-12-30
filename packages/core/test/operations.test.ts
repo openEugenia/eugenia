@@ -9,7 +9,7 @@ import {
   parsePage,
   updatePage,
 } from "../src/index.ts";
-import { applyChanges, CONFIG, memoryWiki, page } from "./helpers.ts";
+import { applyChanges, CONFIG, discussion, memoryWiki, page } from "./helpers.ts";
 
 const FILES = {
   ".notes/config.yml": CONFIG,
@@ -17,8 +17,11 @@ const FILES = {
   "wiki/a/index.md": page({ id: "A", title: "A" }, "[B](../b/index.md) and [C](c/index.md)"),
   "wiki/a/c/index.md": page({ id: "C", title: "C" }, "[Up](../index.md) [B](../../b/index.md)"),
   "wiki/a/image.png": "PNG",
-  "discussions/2026-01-01-1000-x.md":
-    "---\nid: D\ntype: discussion\n---\n\n## user · 2026-01-01T10:00:00Z\nSee [C](../wiki/a/c/index.md)\n",
+  ...discussion(
+    "2026-01-01-1000-x",
+    { id: "D", title: "X", about: "C" },
+    { "1": { content: "See [C](../../../wiki/a/c/index.md)" } },
+  ),
   "wiki/b/index.md": page({ id: "B", title: "B" }, "[A](../a/index.md) [C](../a/c/index.md#x)"),
 };
 
@@ -51,12 +54,14 @@ describe("editing operations", async () => {
     expect(out["wiki/alpha/image.png"]).toBe("PNG");
     expect(parsePage(out["wiki/alpha/index.md"]!).fields.title).toBe("Alpha");
     expect(parsePage(out["wiki/alpha/index.md"]!).body).toBe(
-      "[B](../b/index.md) and [C](c/index.md)\n",
+      "[B](../b/index.md) and [C](c/index.md)",
     );
     expect(parsePage(out["wiki/b/index.md"]!).body).toBe(
-      "[A](../alpha/index.md) [C](../alpha/c/index.md#x)\n",
+      "[A](../alpha/index.md) [C](../alpha/c/index.md#x)",
     );
-    expect(out["discussions/2026-01-01-1000-x.md"]).toContain("[C](../wiki/alpha/c/index.md)");
+    expect(out["discussions/2026-01-01-1000-x/1/index.md"]).toContain(
+      "[C](../../../wiki/alpha/c/index.md)",
+    );
   });
 
   it("does not rename when the folder name does not change", async () => {
@@ -68,13 +73,15 @@ describe("editing operations", async () => {
     const out = applyChanges(FILES, await moveNode(wiki.view, "C", "B"));
     // The link to B is still valid from the new location: it is kept as is.
     expect(parsePage(out["wiki/b/c/index.md"]!).body).toBe(
-      "[Up](../../a/index.md) [B](../../b/index.md)\n",
+      "[Up](../../a/index.md) [B](../../b/index.md)",
     );
     expect(parsePage(out["wiki/a/index.md"]!).body).toBe(
-      "[B](../b/index.md) and [C](../b/c/index.md)\n",
+      "[B](../b/index.md) and [C](../b/c/index.md)",
     );
-    expect(parsePage(out["wiki/b/index.md"]!).body).toBe("[A](../a/index.md) [C](c/index.md#x)\n");
-    expect(out["discussions/2026-01-01-1000-x.md"]).toContain("[C](../wiki/b/c/index.md)");
+    expect(parsePage(out["wiki/b/index.md"]!).body).toBe("[A](../a/index.md) [C](c/index.md#x)");
+    expect(out["discussions/2026-01-01-1000-x/1/index.md"]).toContain(
+      "[C](../../../wiki/b/c/index.md)",
+    );
     expect(out["wiki/a/c/index.md"]).toBeUndefined();
   });
 
@@ -97,7 +104,10 @@ describe("editing operations", async () => {
     await expect(deleteNode(wiki.view, "A")).rejects.toBeInstanceOf(OperationError);
     const out = applyChanges(FILES, await deleteNode(wiki.view, "A", { recursive: true }));
     expect(Object.keys(out).some((p) => p.startsWith("wiki/a/"))).toBe(false);
-    expect(parsePage(out["wiki/b/index.md"]!).body).toBe("A C\n");
+    expect(parsePage(out["wiki/b/index.md"]!).body).toBe("A C");
+    // The discussion about a page of the branch is now about its parent.
+    expect(out["discussions/2026-01-01-1000-x/index.md"]).toContain("about: R");
+    expect(out["discussions/2026-01-01-1000-x/1/index.md"]).toContain("See C\n");
   });
 });
 
@@ -108,10 +118,10 @@ const SPACES = {
   "wiki/cat/fact/index.md": page(
     { id: "K", type: "knowledge", title: "Fact" },
     "A **fact**.",
-  ).replace("title: Fact\n", "title: Fact\nsources:\n  - ref: L\n    locator: p. 12\n"),
+  ).replace("title: Fact\n", "title: Fact\nreferences:\n  - reference: L\n    locator: p. 12\n"),
   "wiki/cat/fact/card/index.md": page({ id: "C", type: "flashcard", title: "Card" }),
   "library/book/index.md": page(
-    { id: "L", type: "source", title: "A book", url: "https://example.org/book" },
+    { id: "L", type: "reference", title: "A book", url: "https://example.org/book" },
     "See [Fact](../../wiki/cat/fact/index.md).",
   ),
   "library/book/book.pdf": "PDF",
@@ -146,7 +156,7 @@ describe("operations across spaces", async () => {
   it("renames a knowledge item and rewrites links from the library", async () => {
     const out = applyChanges(SPACES, await updatePage(wiki.view, "K", { title: "Knowledge" }));
     expect(parsePage(out["library/book/index.md"]!).body).toBe(
-      "See [Fact](../../wiki/cat/knowledge/index.md).\n",
+      "See [Fact](../../wiki/cat/knowledge/index.md).",
     );
   });
 

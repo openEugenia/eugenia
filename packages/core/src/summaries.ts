@@ -1,132 +1,71 @@
-/** Sub-wiki descriptions: format, source fingerprints and staleness detection (§5.5, §11.2). */
-import { asString, parseDocument, serializeDocument } from "./frontmatter.ts";
-import { joinPath } from "./paths.ts";
-import { shaMatches, shortSha } from "./sha.ts";
-import { isoTimestamp } from "./time.ts";
+/**
+ * Descriptions of the categories: what each one contains, in a few sentences. MooD writes them,
+ * and tells which ones are to write again; a public category has a second one, made from public
+ * pages only.
+ */
+import { MarkdownDocument, parseDerived } from "@openeugenia/mood";
+import type { WikiView } from "./operations.ts";
+import { changesOf } from "./repository.ts";
 import {
   descendants,
+  getNode,
   isCategory,
-  PUBLIC_SUMMARY_FILE,
-  SUMMARY_FILE,
+  moodNode,
   type WikiNode,
   type WikiTree,
 } from "./tree.ts";
-import type { SummaryScope } from "./types.ts";
-
-export interface SummaryFields {
-  id: string;
-  scope: SummaryScope;
-  model?: string;
-  generated?: string;
-  locked: boolean;
-  /** Source fingerprint: node id → (short) SHA of the blob used. */
-  sources: Record<string, string>;
-}
+import type { FileChange, SummaryScope } from "./types.ts";
 
 export interface SummaryDocument {
-  fields: SummaryFields;
-  extra: Record<string, unknown>;
+  /** Markdown text. */
   body: string;
-  error?: string;
-}
-
-const KNOWN_KEYS = new Set(["id", "type", "scope", "model", "generated", "locked", "sources"]);
-
-export function summaryFileName(scope: SummaryScope): string {
-  return scope === "public" ? PUBLIC_SUMMARY_FILE : SUMMARY_FILE;
-}
-
-export function summaryPath(node: Pick<WikiNode, "path">, scope: SummaryScope): string {
-  return joinPath(node.path, summaryFileName(scope));
+  model?: string;
+  generated?: string;
+  /** Written by the user: Eugenia does not replace it. */
+  locked: boolean;
+  /** Pages it was made from, by identifier. */
+  sources: Readonly<Record<string, string>>;
 }
 
 export function parseSummary(text: string): SummaryDocument {
-  const parsed = parseDocument(text);
-  const d = parsed.data;
-  const sources: Record<string, string> = {};
-  if (d.sources && typeof d.sources === "object" && !Array.isArray(d.sources)) {
-    for (const [key, value] of Object.entries(d.sources as Record<string, unknown>)) {
-      const sha = asString(value);
-      if (sha) sources[key] = sha;
-    }
-  }
-  const fields: SummaryFields = {
-    id: asString(d.id)?.trim() ?? "",
-    scope: d.scope === "public" ? "public" : "private",
-    locked: d.locked === true,
-    sources,
+  const stored = parseDerived(text);
+  return {
+    body: stored?.text ?? "",
+    ...(stored?.model ? { model: stored.model } : {}),
+    ...(stored?.generated_at ? { generated: stored.generated_at } : {}),
+    locked: stored?.locked ?? false,
+    sources: stored?.made_from ?? {},
   };
-  const model = asString(d.model);
-  if (model) fields.model = model;
-  const generated = asString(d.generated);
-  if (generated) fields.generated = generated;
-  const extra: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(d)) if (!KNOWN_KEYS.has(key)) extra[key] = value;
-  if (d.type !== undefined && d.type !== "summary") extra.type = d.type;
-  const doc: SummaryDocument = { fields, extra, body: parsed.body };
-  if (parsed.error) doc.error = parsed.error;
-  return doc;
 }
 
-export function serializeSummary(doc: SummaryDocument): string {
-  const f = doc.fields;
-  const data: Record<string, unknown> = {
-    ...doc.extra,
-    id: f.id,
-    type: "summary",
-    scope: f.scope,
-    model: f.model,
-    generated: f.generated,
-    locked: f.locked,
-    sources: f.sources,
-  };
-  return serializeDocument(data, doc.body);
+/** A description that Eugenia may replace again: it stays stale if what it was made from changed. */
+export function unlockedSummary(text: string): string {
+  const file = MarkdownDocument.parse(text);
+  file.patch({ locked: undefined });
+  return file.toString();
 }
 
 /** Children taken into account for a scope: all of them (private), or only public ones. */
 export function scopedChildren(tree: WikiTree, node: WikiNode, scope: SummaryScope): WikiNode[] {
-  const out: WikiNode[] = [];
-  for (const id of node.childIds) {
-    const child = tree.nodes.get(id);
-    if (child && (scope === "private" || child.isPublic)) out.push(child);
-  }
-  return out;
+  return node.childIds
+    .map((id) => tree.nodes.get(id)!)
+    .filter((child) => scope === "private" || child.isPublic);
 }
 
 /**
- * A wiki category needs a description if it has children (public ones, for the public
- * scope). A knowledge item and its flashcards do not form a sub-wiki.
+ * A wiki category needs a description if it has children (public ones, for the public scope). A
+ * knowledge item and its flashcards do not form a sub-wiki.
  */
 export function needsSummary(tree: WikiTree, node: WikiNode, scope: SummaryScope): boolean {
-  if (!isCategory(node)) return false;
+  if (!isCategory(node) || node.virtual) return false;
   if (scope === "public" && !node.isPublic) return false;
   return scopedChildren(tree, node, scope).length > 0;
 }
 
 /**
- * Source fingerprint of a description: the content of the node itself, then for each
- * child its description (if it has children and a description) or its content.
- */
-export function summarySources(
-  tree: WikiTree,
-  node: WikiNode,
-  scope: SummaryScope,
-): Map<string, string> {
-  const sources = new Map<string, string>();
-  if (node.sha) sources.set(node.id, node.sha);
-  for (const child of scopedChildren(tree, node, scope)) {
-    const summary = scope === "public" ? child.summaries.public : child.summaries.private;
-    const sha =
-      needsSummary(tree, child, scope) && summary ? summary.sha : (child.sha ?? summary?.sha);
-    if (sha) sources.set(child.id, sha);
-  }
-  return sources;
-}
-
-/**
- * A private-scope description depends on the whole branch, through the children's
- * descriptions: it involves private content as soon as a descendant is private. A public
- * description only covers public nodes.
+ * A private-scope description depends on the whole branch, through the children's descriptions: it
+ * involves private content as soon as a descendant is private. A public description only covers
+ * public nodes.
  */
 export function summaryInvolvesPrivate(
   tree: WikiTree,
@@ -137,75 +76,39 @@ export function summaryInvolvesPrivate(
   return !node.isPublic || descendants(tree, node.id).some((n) => !n.isPublic);
 }
 
-export function sourcesRecord(sources: ReadonlyMap<string, string>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [id, sha] of sources) out[id] = shortSha(sha);
-  return out;
-}
-
-export function sameSources(
-  stored: Record<string, string>,
-  current: ReadonlyMap<string, string>,
-): boolean {
-  const keys = Object.keys(stored);
-  if (keys.length !== current.size) return false;
-  for (const key of keys) if (!shaMatches(stored[key], current.get(key))) return false;
-  return true;
-}
-
+/** `none`: a category that needs no description. */
 export type SummaryStatus = "fresh" | "stale" | "missing" | "locked" | "none";
 
-export interface SummaryState {
-  status: SummaryStatus;
-  /** The direct sources changed (otherwise, the staleness comes from a descendant). */
-  direct: boolean;
+/** State of the descriptions of a scope, for every page. */
+export async function summaryStates(
+  view: Pick<WikiView, "tree" | "repository">,
+  scope: SummaryScope,
+): Promise<Map<string, SummaryStatus>> {
+  const states = new Map<string, SummaryStatus>();
+  for (const node of view.tree.nodes.values()) {
+    states.set(node.id, await summaryStatus(view, node, scope));
+  }
+  return states;
 }
 
-/**
- * State of the descriptions of a scope for the whole tree. A stale description makes its
- * ancestors' descriptions stale; a locked description is never offered for regeneration
- * and does not propagate its staleness.
- */
-export function summaryStates(
-  tree: WikiTree,
+async function summaryStatus(
+  view: Pick<WikiView, "tree" | "repository">,
+  node: WikiNode,
   scope: SummaryScope,
-  documents: ReadonlyMap<string, SummaryDocument>,
-): Map<string, SummaryState> {
-  const states = new Map<string, SummaryState>();
-  const visit = (node: WikiNode): SummaryState => {
-    const all = node.childIds.map((id) => tree.nodes.get(id)!);
-    const visited = new Map(all.map((child) => [child.id, visit(child)]));
-    const childStates = scopedChildren(tree, node, scope).map((c) => visited.get(c.id)!);
-    let state: SummaryState;
-    if (!needsSummary(tree, node, scope)) {
-      state = { status: "none", direct: false };
-    } else {
-      const file = scope === "public" ? node.summaries.public : node.summaries.private;
-      const doc = file ? documents.get(file.path) : undefined;
-      if (!file) {
-        state = { status: "missing", direct: true };
-      } else if (!doc) {
-        state = { status: "fresh", direct: false }; // content not loaded: state unknown
-      } else if (doc.fields.locked) {
-        state = { status: "locked", direct: false };
-      } else {
-        const direct = !sameSources(doc.fields.sources, summarySources(tree, node, scope));
-        const inherited = childStates.some((s) => s.status === "stale" || s.status === "missing");
-        state = { status: direct || inherited ? "stale" : "fresh", direct };
-      }
-    }
-    states.set(node.id, state);
-    return state;
-  };
-  const root = tree.nodes.get(tree.rootId);
-  if (root) visit(root);
-  return states;
+): Promise<SummaryStatus> {
+  if (!needsSummary(view.tree, node, scope)) return "none";
+  const file = node.summaries[scope];
+  if (!file) return "missing";
+  const text = view.repository.read(file.path);
+  if (text !== undefined && parseSummary(text).locked) return "locked";
+  const status = await moodNode(view, node)?.description_status(scope);
+  return status === "current" ? "fresh" : status === "stale" ? "stale" : "missing";
 }
 
 /** Nodes to (re)generate in a branch, from the deepest to the root. */
 export function regenerationOrder(
   tree: WikiTree,
-  states: ReadonlyMap<string, SummaryState>,
+  states: ReadonlyMap<string, SummaryStatus>,
   branchId: string = tree.rootId,
 ): WikiNode[] {
   const out: WikiNode[] = [];
@@ -213,29 +116,30 @@ export function regenerationOrder(
     const node = tree.nodes.get(id);
     if (!node) return;
     for (const childId of node.childIds) visit(childId);
-    const status = states.get(id)?.status;
+    const status = states.get(id);
     if (status === "stale" || status === "missing") out.push(node);
   };
   visit(branchId);
   return out;
 }
 
-export function newSummaryDocument(input: {
-  id: string;
-  scope: SummaryScope;
-  body: string;
-  sources: ReadonlyMap<string, string>;
-  model?: string;
-  locked?: boolean;
-  now?: Date;
-}): SummaryDocument {
-  const fields: SummaryFields = {
-    id: input.id,
-    scope: input.scope,
-    generated: isoTimestamp(input.now),
-    locked: input.locked ?? false,
-    sources: sourcesRecord(input.sources),
-  };
-  if (input.model) fields.model = input.model;
-  return { fields, extra: {}, body: input.body.trim() };
+/** Keeps the description of a category, written by a model or by the user. */
+export function writeSummary(
+  view: WikiView,
+  nodeId: string,
+  scope: SummaryScope,
+  summary: { body: string; model?: string; locked?: boolean },
+  now?: Date,
+): Promise<FileChange[]> {
+  const { body, model, locked } = summary;
+  return changesOf(
+    view.repository,
+    () =>
+      moodNode(view, getNode(view.tree, nodeId))!.write_description(body, {
+        audience: scope,
+        ...(model ? { model } : {}),
+        ...(locked ? { locked } : {}),
+      }),
+    now,
+  );
 }

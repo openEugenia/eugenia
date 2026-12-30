@@ -3,14 +3,9 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildHierarchy,
-  discussionMeta,
   gitBlobSha,
-  isDiscussionPath,
   loadWiki,
-  parseDiscussion,
-  quizEvents,
   readSourceIndex,
-  threadOf,
   type SourceIndexNode,
 } from "@openeugenia/core";
 import {
@@ -62,25 +57,13 @@ async function demo() {
     [...source].map(async ([path, content]) => ({ path, sha: await gitBlobSha(content) })),
   );
   const readText = async (path: string): Promise<string> => source.get(path)!;
-  const wiki = await loadWiki({ files, readText });
-  const discussions = [...source.keys()]
-    .filter((p) => isDiscussionPath(wiki.config, p))
-    .map((path) => ({ path, meta: discussionMeta(source.get(path)!) }));
-  const hierarchy = buildHierarchy(wiki.tree, discussions);
-  // The messages of the conversations, the answers given in the quizzes.
-  const docs = discussions.map((d) => ({
-    path: d.path,
-    doc: parseDiscussion(source.get(d.path)!),
-  }));
-  const threads = new Map(
-    docs
-      .filter(({ doc }) => doc.fields.kind !== "quiz")
-      .map(({ path, doc }) => [path, threadOf(doc)]),
-  );
-  const events = docs.flatMap(({ path, doc }) => quizEvents(doc, path));
-  const derived = { tree: wiki.tree, hierarchy, threads, quizEvents: events } as unknown as Derived;
-  const view = { config: wiki.config, tree: wiki.tree, files: wiki.files, readText };
-  return { derived, view, tree: wiki.tree, hierarchy };
+  const view = await loadWiki({ files, readText });
+  const { tree, threads, quizEvents } = view;
+  const discussions = [...view.discussions].map(([path, meta]) => ({ path, meta }));
+  // The common hierarchy, the messages of the conversations, the answers given in the quizzes.
+  const hierarchy = buildHierarchy(tree, discussions);
+  const derived = { tree, hierarchy, threads, quizEvents } as unknown as Derived;
+  return { derived, view, tree, hierarchy };
 }
 
 const byTitle = <T extends { title: string }>(items: T[], title: string): T | undefined =>
@@ -305,7 +288,7 @@ describe("unified graph", async () => {
       expanded: true,
       childCount: 0,
     });
-    const index = (await readSourceIndex(view, source))!;
+    const index = readSourceIndex(view, source)!;
     const indexes = new Map([[source.id, index.root]]);
     const { items } = buildGraph(derived, expanded, indexes);
     const sections = items.filter((i) => i.kind === "section");
@@ -345,7 +328,7 @@ describe("unified graph", async () => {
 
   it("shows a proposal added to the wiki as the knowledge item itself, reviewed from its source", async () => {
     const source = page("Wikipedia: Black Moon Lilith");
-    const index = (await readSourceIndex(view, source))!;
+    const index = readSourceIndex(view, source)!;
     const indexes = new Map([[source.id, index.root]]);
     const proposing = (function find(node: SourceIndexNode): SourceIndexNode | undefined {
       return node.knowledge.length > 0 && node.key ? node : node.children.map(find).find(Boolean);

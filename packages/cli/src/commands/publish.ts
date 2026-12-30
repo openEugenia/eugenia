@@ -31,7 +31,7 @@ export async function publishCommand(options: PublishOptions, log: Logger): Prom
     throw new CliError("Give --target owner/name (or --out <folder> to only build).");
   }
   const wiki = await loadDiskWiki(resolve(options.dir));
-  const publication = await buildPublication(wiki.view, {
+  const publication = await buildPublication(wiki, {
     ...(options.privateRepo ? { privateRepo: options.privateRepo } : {}),
     ...(options.target ? { publicRepo: options.target } : {}),
   });
