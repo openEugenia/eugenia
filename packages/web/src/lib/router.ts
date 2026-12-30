@@ -56,6 +56,11 @@ export type Route =
   | { name: "summaries"; id?: string }
   /** Eugenia's tasks in the background: indexes of the references, descriptions to re-evaluate. */
   | { name: "tasks" }
+  /**
+   * Import of pages from the public wiki `from` (`owner/name`): the page `id` of that wiki, to put
+   * `into` a category of this one. Without them, the user chooses.
+   */
+  | { name: "import"; from?: string; id?: string; into?: string }
   | { name: "new-wiki" }
   | { name: "not-found" };
 
@@ -171,6 +176,13 @@ function routeOf(path: string, query: URLSearchParams): Route {
       return { name: "summaries", ...optional("id", query.get("root")) };
     case "tasks":
       return { name: "tasks" };
+    case "import":
+      return {
+        name: "import",
+        ...optional("from", query.get("from")),
+        ...optional("id", query.get("id")),
+        ...optional("into", query.get("into")),
+      };
     case "ask":
       return { name: "ask" };
     case "new-wiki":
@@ -250,6 +262,8 @@ export function address(route: Route): string {
       return route.id ? `/summaries?root=${enc(route.id)}` : "/summaries";
     case "tasks":
       return "/tasks";
+    case "import":
+      return `/import${queryString({ from: route.from, id: route.id, into: route.into })}`;
     case "new-wiki":
       return "/new-wiki";
   }
@@ -310,6 +324,8 @@ export function routeNodeId(route: Route): string | undefined {
       return route.parentId;
     case "discussion":
       return route.about;
+    case "import":
+      return route.into;
     default:
       return undefined;
   }

@@ -2,7 +2,8 @@
  * A wiki is a MooD repository. This module opens it on the files of a working copy, and turns what
  * an operation changes in it into changes of files, that the caller saves (in one commit).
  */
-import { MoodError, Repository, type FileStore } from "@openeugenia/mood";
+import { MoodError, Repository, type FileStore, type ImportSource } from "@openeugenia/mood";
+import { bytesToBase64 } from "@openeugenia/mood/text";
 import { classes } from "./classes.ts";
 import type { WikiConfig } from "./config.ts";
 import type { FileChange, RepoFile } from "./types.ts";
@@ -30,8 +31,15 @@ const storeOf = (wiki: WikiFiles): FileStore => ({
   readBytes: async (path) => (await wiki.readBytes?.(path)) ?? utf8(await wiki.readText(path)),
   stamp: (path) => wiki.files.get(path)?.sha,
   write: readOnly,
+  writeBytes: readOnly,
   move: readOnly,
   remove: readOnly,
+});
+
+/** The files of someone else's wiki, to import some of its pages. `repo` is its address. */
+export const importSource = (repo: string, wiki: WikiFiles): ImportSource => ({
+  repo,
+  store: storeOf(wiki),
 });
 
 /** What an operation needs besides the repository: its files, its date, and its turn. */
@@ -89,6 +97,8 @@ export function changesOf(
       return changes.flatMap((change): FileChange[] => {
         if (change.op === "write")
           return [{ op: "write", path: change.path, content: change.text }];
+        if (change.op === "write-bytes")
+          return [{ op: "write-binary", path: change.path, base64: bytesToBase64(change.bytes) }];
         if (change.op === "delete") return [change];
         const { from, to: path } = change;
         const { sha } = session.wiki.files.get(from)!;

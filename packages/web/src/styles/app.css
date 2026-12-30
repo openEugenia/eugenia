@@ -1355,6 +1355,10 @@ dialog.modal::backdrop {
   background-color: color-mix(in srgb, var(--oe-color-danger) 18%, transparent);
 }
 
+.import-versions {
+  width: 100%;
+}
+
 .merge-host .cm-mergeView {
   max-height: 60vh;
 }

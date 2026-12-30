@@ -443,6 +443,29 @@ discussion). The app rewrites them when a page is renamed, moved or deleted (the
 becomes text). Deleting a reference turns its citations into plain descriptions (its title). On
 publication, a link to something that is not published becomes text.
 
+## Pages imported from another wiki
+
+A page copied from the public wiki of someone else is a page like any other, which remembers where
+it comes from:
+
+```yaml
+imported_from:
+  repo: https://github.com/bob/eugenia-wiki-public
+  path: wiki/sea/tides/index.md
+  sha: a2d07f6     # fingerprint of the file of the source, when it was copied
+  copy: 5c1e9b4    # fingerprint of the copy, which tells whether it was changed here
+```
+
+- It keeps its `id`: it is never imported twice, and the pages imported apart stay linked.
+- The pages it contains and the references it cites come with it, and each has its own
+  `imported_from`. The index of a reference follows the reference. Embeddings are not copied.
+- Links to pages that are not in the wiki become text.
+- A new version of the source replaces the text and the attributes, but not what the user decides:
+  the place of the page, its `visibility`, its `order`, the `category` of a reference.
+- An imported flashcard has no answers yet. Its mastery decreases from its own `created_at`, so an
+  older one is to review at once.
+- When the page is published, `imported_from` is too: everyone sees where it comes from.
+
 ## Configuration (`.notes/config.yml`)
 
 ```yaml

@@ -109,6 +109,7 @@ const LABELS: Partial<Record<Route["name"], string>> = {
   changes: "Changes and synchronization",
   summaries: "Sub-wiki descriptions",
   tasks: "Eugenia's tasks",
+  import: "Import from another wiki",
 };
 
 /** Title of a window: what it is, and about what. */
@@ -122,6 +123,8 @@ function titleOf(route: Route, { tree }: Derived): string {
       return named(`New ${route.type}`, route.category ?? route.parentId);
     case "discussion":
       return named(route.kind === "note" ? "Quick note" : "Discussion", route.about);
+    case "import":
+      return LABELS.import!;
     default:
       return named(LABELS[route.name] ?? "Eugenia", "id" in route ? route.id : undefined);
   }

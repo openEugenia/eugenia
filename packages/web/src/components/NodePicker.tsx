@@ -4,27 +4,32 @@ import { normalizeTerm } from "../lib/text.ts";
 import { Modal } from "./Modal.tsx";
 import { TypeIcon } from "./common.tsx";
 
-interface NodePickerProps {
-  open: boolean;
-  title: string;
+interface NodeListProps {
   tree: WikiTree;
-  onClose(): void;
   onSelect(node: WikiNode): void;
   /** Nodes that can be picked (all by default). */
   filter?(node: WikiNode): boolean;
+}
+
+interface NodePickerProps extends NodeListProps {
+  open: boolean;
+  title: string;
+  onClose(): void;
   hint?: string;
 }
 
 /** Finds a page by its title (links, move, category). */
-export function NodePicker({
-  open,
-  title,
-  tree,
-  onClose,
-  onSelect,
-  filter,
-  hint,
-}: NodePickerProps) {
+export function NodePicker({ open, title, onClose, hint, ...list }: NodePickerProps) {
+  return (
+    <Modal title={title} open={open} onClose={onClose}>
+      {hint && <p className="muted small">{hint}</p>}
+      <NodeList {...list} />
+    </Modal>
+  );
+}
+
+/** The pages of a wiki, filtered by their title while the user writes. */
+export function NodeList({ tree, onSelect, filter }: NodeListProps) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const results = useMemo(() => {
@@ -53,8 +58,7 @@ export function NodePicker({
   };
 
   return (
-    <Modal title={title} open={open} onClose={onClose}>
-      {hint && <p className="muted small">{hint}</p>}
+    <>
       <input
         className="oe-input"
         type="search"
@@ -105,6 +109,6 @@ export function NodePicker({
           </li>
         )}
       </ul>
-    </Modal>
+    </>
   );
 }

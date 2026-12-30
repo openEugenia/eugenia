@@ -10,6 +10,15 @@ export const TOKEN = "github_pat_test";
 export async function demoRepos(): Promise<{ privateRepo: FakeRepo; publicRepo: FakeRepo }> {
   const files = readDirectory(DEMO_DIR);
   const privateRepo = new FakeRepo("alice/eugenia-wiki", files, true);
+  const published = await publish(files, "alice/eugenia-wiki");
+  return { privateRepo, publicRepo: new FakeRepo("alice/eugenia-wiki-public", published, false) };
+}
+
+/** The files of the public repository of a wiki. */
+export async function publish(
+  files: ReadonlyMap<string, Buffer>,
+  privateRepo: string,
+): Promise<Map<string, Buffer>> {
   const repoFiles = await Promise.all(
     [...files].map(async ([path, content]) => ({
       path,
@@ -19,14 +28,14 @@ export async function demoRepos(): Promise<{ privateRepo: FakeRepo; publicRepo: 
   const readText = async (path: string): Promise<string> => files.get(path)!.toString("utf8");
   const wiki = await loadWiki({ files: repoFiles, readText });
   const publication = await buildPublication(wiki, {
-    privateRepo: "alice/eugenia-wiki",
-    publicRepo: "alice/eugenia-wiki-public",
+    privateRepo,
+    publicRepo: `${privateRepo}-public`,
   });
   if (!publication.ok) throw new Error("Invalid demo publication");
   const out = new Map<string, Buffer>();
   for (const file of publication.files)
     out.set(file.path, "content" in file ? Buffer.from(file.content) : files.get(file.copyFrom)!);
-  return { privateRepo, publicRepo: new FakeRepo("alice/eugenia-wiki-public", out, false) };
+  return out;
 }
 
 export async function saveSettings(

@@ -49,6 +49,7 @@ export class Flashcard extends Node {
 export class Reference extends mood.Reference {
   static override type = "reference";
   static override record: readonly string[] = [...mood.Reference.record, "category"];
+  static override local: readonly string[] = [...mood.Reference.local, "category"];
   static override schema = mood.Reference.schema.extend({
     /** Without it, the reference is at the root of the wiki. */
     category: idOf("category").optional(),

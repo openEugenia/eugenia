@@ -70,6 +70,7 @@ import { EmbeddingPanel } from "../components/EmbeddingPanel.tsx";
 import { FlashcardSuggestions } from "../components/FlashcardSuggestions.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { NodePicker } from "../components/NodePicker.tsx";
+import { ImportIntoMine, Provenance } from "../components/Provenance.tsx";
 import {
   CategorySources,
   ReferenceFiling,
@@ -639,6 +640,7 @@ export function NodeView({ id }: { id: string }) {
             <MessageCircleQuestion aria-hidden="true" /> Questions
           </a>
         )}
+        {!owner && <ImportIntoMine node={node} />}
         {!isRoot && (
           <a
             className="oe-button oe-button--ghost oe-button--sm"
@@ -707,6 +709,8 @@ export function NodeView({ id }: { id: string }) {
           )}
         </p>
       )}
+
+      <Provenance node={node} />
 
       {isSource && <SourceRecord node={node} {...(personalFile ? { file: personalFile } : {})} />}
       {isSource && !node.virtual && <ReferenceFiling node={node} />}

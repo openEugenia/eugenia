@@ -595,6 +595,7 @@ test.describe("owner", () => {
       "/ask",
       "/note",
       "/import",
+      "/import_wiki",
       "/reference",
       "/category",
       "/knowledge",
@@ -602,7 +603,7 @@ test.describe("owner", () => {
       "/edit",
       "/page",
     ]) {
-      await expect(commands.getByRole("option", { name: new RegExp(`^${name}`) })).toBeVisible();
+      await expect(commands.getByRole("option", { name: new RegExp(`^${name} `) })).toBeVisible();
     }
     // Those whose name starts with what is typed come first.
     await page.keyboard.type("no");

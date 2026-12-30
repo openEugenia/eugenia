@@ -37,6 +37,11 @@ export class SourceError extends Error {
   override name = "SourceError";
 }
 
+/** There is no public wiki at this address, or not any more. */
+export class NoWikiError extends SourceError {
+  override name = "NoWikiError";
+}
+
 /**
  * Detects the access mode (§7): a private repository accessible with the token is opened as
  * owner; a public repository is read anonymously, unless its configuration declares a
@@ -254,7 +259,7 @@ export class AnonymousBackend implements Backend {
       text = await this.raw.getText(this.source, INDEX_JSON_PATH);
     } catch (error) {
       if (error instanceof GitHubError && error.code === "not_found") {
-        throw new SourceError(
+        throw new NoWikiError(
           `No public wiki in ${repoLabel(this.source)} (no ${INDEX_JSON_PATH} file). If this is your private repository, add a GitHub token in the settings.`,
         );
       }

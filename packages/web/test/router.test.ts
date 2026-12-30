@@ -57,6 +57,8 @@ describe("routes", () => {
     { name: "changes" },
     { name: "summaries", id: "01ABC" },
     { name: "tasks" },
+    { name: "import" },
+    { name: "import", from: "bob/wiki-public", id: "01ABC", into: "01CAT" },
     { name: "new-wiki" },
   ];
   it.each(routes)("round trip %o", (route) => {

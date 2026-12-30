@@ -46,12 +46,7 @@ export class FakeRepo {
     files: Map<string, Buffer>,
     readonly isPrivate = true,
   ) {
-    if (files.size > 0) {
-      const tree = this.putTree(
-        new Map([...files].map(([path, content]) => [path, this.putBlob(content)])),
-      );
-      this.head = this.putCommit({ tree, parents: [], message: "Initial" });
-    }
+    if (files.size > 0) this.replace(files, "Initial");
   }
 
   putBlob(content: Buffer): string {
@@ -77,8 +72,20 @@ export class FakeRepo {
   }
 
   read(path: string): string | undefined {
+    return this.readBytes(path)?.toString("utf8");
+  }
+
+  readBytes(path: string): Buffer | undefined {
     const sha = this.headTree().get(path);
-    return sha ? this.blobs.get(sha)!.toString("utf8") : undefined;
+    return sha ? this.blobs.get(sha) : undefined;
+  }
+
+  /** Replaces every file, in a new commit. */
+  replace(files: ReadonlyMap<string, Buffer>, message = "Update"): void {
+    const tree = this.putTree(
+      new Map([...files].map(([path, content]) => [path, this.putBlob(content)])),
+    );
+    this.head = this.putCommit({ tree, parents: this.head ? [this.head] : [], message });
   }
 
   paths(): string[] {
@@ -256,7 +263,7 @@ export async function installFakeGitHub(page: Page, options: FakeGitHubOptions):
     const url = new URL(route.request().url());
     const [, owner, name, , ...rest] = url.pathname.split("/");
     const repo = rawRepos.get(`${owner}/${name}`.toLowerCase());
-    const content = repo?.read(rest.map(decodeURIComponent).join("/"));
+    const content = repo?.readBytes(rest.map(decodeURIComponent).join("/"));
     if (content === undefined)
       return route.fulfill({
         status: 404,

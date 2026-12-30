@@ -38,6 +38,7 @@ const DiscussionsView = lazy(() =>
   import("./DiscussionsView.tsx").then((m) => ({ default: m.DiscussionsView })),
 );
 const TasksView = lazy(() => import("./TasksView.tsx").then((m) => ({ default: m.TasksView })));
+const ImportView = lazy(() => import("./ImportView.tsx").then((m) => ({ default: m.ImportView })));
 const SectionView = lazy(() =>
   import("./SectionView.tsx").then((m) => ({ default: m.SectionView })),
 );
@@ -134,6 +135,17 @@ export function WikiRoute({ route }: { route: Route }) {
       return <SummariesView {...(route.id ? { rootId: route.id } : {})} />;
     case "tasks":
       return <TasksView />;
+    case "import": {
+      const { from, id, into } = route;
+      return (
+        <ImportView
+          {...(from ? { from } : {})}
+          {...(id ? { id } : {})}
+          {...(into ? { into } : {})}
+          key={`import-${from ?? ""}-${id ?? ""}-${into ?? ""}`}
+        />
+      );
+    }
     case "new-wiki":
       return <NewWikiView />;
     default:

@@ -15,8 +15,8 @@ import {
 } from "@openeugenia/core";
 import { summarizeNode, summaryInputFor } from "@openeugenia/ai";
 import { EmptyState, InfoBox, nodePath, SummaryStatusBadge } from "../components/common.tsx";
+import { Diff } from "../components/Diff.tsx";
 import { taskContext } from "../lib/ai.ts";
-import { wordDiff } from "../lib/diff.ts";
 import { useCanEdit, useDerived } from "../lib/hooks.ts";
 import { href } from "../lib/router.ts";
 import { errorMessage, toast } from "../store/ui.ts";
@@ -158,17 +158,7 @@ export function SummariesView({ rootId }: { rootId?: string }) {
           {draft.before && (
             <div>
               <span className="oe-label">Proposed changes</span>
-              <p className="diff">
-                {wordDiff(draft.before, draft.text).map((part, i) =>
-                  part.kind === "added" ? (
-                    <ins key={i}>{part.text}</ins>
-                  ) : part.kind === "removed" ? (
-                    <del key={i}>{part.text}</del>
-                  ) : (
-                    <span key={i}>{part.text}</span>
-                  ),
-                )}
-              </p>
+              <Diff before={draft.before} after={draft.text} />
             </div>
           )}
           <div className="oe-field">

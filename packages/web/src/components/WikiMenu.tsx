@@ -9,6 +9,7 @@ import { useState, type ReactNode } from "react";
 import {
   Folder,
   GitCommit,
+  GitFork,
   Highlighter,
   House,
   LayoutDashboard,
@@ -139,6 +140,11 @@ export function WikiMenu({ onClose }: { onClose(): void }) {
               icon={<Highlighter aria-hidden="true" />}
             >
               Extract knowledge from a text
+            </Item>
+          ),
+          editable && (
+            <Item key="import" to={href({ name: "import" })} icon={<GitFork aria-hidden="true" />}>
+              From another wiki
             </Item>
           ),
           editable && (

@@ -162,6 +162,10 @@ export function commandsOfCard(app: GraphApp, graph: Graph, card: Card): OwnComm
       saves: true,
       run: () => app.importFile(category) as undefined,
     };
+    commands.import_wiki = opens("Copy pages of someone else's public wiki, and follow them", {
+      name: "import",
+      ...(category ? { into: category } : {}),
+    });
     commands.reference = opens(`A new reference: a book, an article, a website…${filed}`, {
       name: "new",
       parentId: tree.libraryId,
