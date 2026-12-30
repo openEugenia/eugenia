@@ -85,6 +85,8 @@ export default defineConfig({
   ],
   build: {
     target: "es2022",
+    // The first browsers with `light-dark()`: rewritten for older ones, it ignores the dark parts.
+    cssTarget: ["chrome123", "firefox120", "safari17.5"],
     sourcemap: true,
     chunkSizeWarningLimit: 1600,
   },

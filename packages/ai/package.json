@@ -1,6 +1,6 @@
 {
   "name": "@openeugenia/ai",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Eugenia, the assistant: AI provider abstraction and prompts (extraction, descriptions, evaluation, discussion).",
   "license": "MIT",

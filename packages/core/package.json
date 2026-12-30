@@ -1,6 +1,6 @@
 {
   "name": "@openeugenia/core",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Eugenia's data model: nodes, tree, links, visibility, publication, summaries and mastery.",
   "license": "MIT",
