@@ -48,6 +48,7 @@ export class Flashcard extends Node {
 /** A document of the library, filed in a category of the wiki. */
 export class Reference extends mood.Reference {
   static override type = "reference";
+  static override record: readonly string[] = [...mood.Reference.record, "category"];
   static override schema = mood.Reference.schema.extend({
     /** Without it, the reference is at the root of the wiki. */
     category: idOf("category").optional(),
@@ -162,6 +163,11 @@ export class Quiz extends mood.Discussion {
     asks: z.array(idOf(Flashcard)).optional(),
   });
   declare attributes: z.infer<typeof Quiz.schema>;
+
+  /** For the user only, whatever its file says: it is never published. */
+  override get visibility(): "private" {
+    return "private";
+  }
 
   override rename(title: string): this {
     return this.update({ title } as Partial<this["attributes"]>);

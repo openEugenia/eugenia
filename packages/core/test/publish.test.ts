@@ -275,7 +275,7 @@ describe("publication", async () => {
     const bad = await memoryWiki({ ...files, "wiki/_summary.public.md": leaked });
     const result = await buildPublication(bad.view);
     expect(result.ok).toBe(false);
-    expect(result.problems.find((p) => p.level === "error")?.code).toBe("summary-leak");
+    expect(result.problems.find((p) => p.level === "error")?.code).toBe("private-description");
     expect(result.files.some((f) => f.path === "wiki/_summary.md")).toBe(false);
   });
 

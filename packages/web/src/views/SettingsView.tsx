@@ -15,6 +15,7 @@ import {
   MISTRAL_TRANSCRIPTION_MODELS,
   type ModelOption,
 } from "@openeugenia/ai/constants";
+import { embedTexts } from "@openeugenia/mood";
 import { forgetRepo, listRecents, localSize, type RecentWiki } from "../lib/db.ts";
 import { formatBytes } from "../lib/format.ts";
 import { GitHubClient } from "../lib/github.ts";
@@ -84,12 +85,12 @@ async function testModel(settings: Settings, use: ModelUse): Promise<void> {
       ? indexingConfig(settings)
       : providerConfig(settings, modelFor(settings, use));
   if (!config) return;
-  const { createProvider, embedTexts } = await import("@openeugenia/ai");
+  const { createProvider, embedderOf } = await import("@openeugenia/ai");
   const provider = createProvider(config);
   const started = Date.now();
   let result: string;
   if (use === "embeddings") {
-    const [vector] = await embedTexts(provider, ["Connection test"]);
+    const [vector] = await embedTexts(embedderOf(provider), ["Connection test"]);
     result = `vectors of ${vector!.length} dimensions`;
   } else if (use === "transcription") {
     if (!provider.transcribe) throw new Error(`${provider.info.label} does not transcribe.`);

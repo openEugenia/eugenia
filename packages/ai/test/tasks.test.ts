@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { gitBlobSha, loadWiki } from "@openeugenia/core";
+import { buildHierarchy, gitBlobSha, loadWiki } from "@openeugenia/core";
 import {
-  AIError,
-  askTree,
   categorizeKnowledge,
   categoryOptions,
   discussionRequest,
@@ -10,15 +8,12 @@ import {
   pageText,
   proposeFlashcards,
   resolveCategoryPlan,
-  treeNavigator,
   highlightKnowledge,
   locateQuote,
   proposeKnowledge,
-  selectProvider,
   summarizeNode,
-  type AskEvent,
+  wikiReader,
   type CategoryOption,
-  type TreeEntry,
 } from "../src/index.ts";
 import { FakeProvider } from "./fake.ts";
 
@@ -225,78 +220,6 @@ describe("descriptions and evaluation", () => {
   });
 });
 
-describe("questions about the tree", () => {
-  const entries: Record<string, TreeEntry> = {
-    R: { id: "R", title: "Root", type: "category", hasChildren: true },
-    S: { id: "S", title: "Science", type: "category", hasChildren: true, description: "Sciences" },
-    H: { id: "H", title: "History", type: "category", hasChildren: true },
-    L: { id: "L", title: "Black Moon", type: "knowledge", hasChildren: false },
-  };
-  const tree: Record<string, string[]> = { R: ["S", "H"], S: ["L"], H: [] };
-  const navigator = {
-    entry: (id: string) => entries[id],
-    resolve: async (id: string) => entries[id],
-    children: async (id: string) => (tree[id] ?? []).map((c) => entries[c]!),
-    content: async (id: string) => `Content of ${id}`,
-  };
-
-  it("goes down the tree, then answers citing the pages read", async () => {
-    const provider = new FakeProvider({
-      json: [
-        { explore: ["S", "X"], read: [], enough: false },
-        { explore: [], read: ["L"], enough: true },
-      ],
-      text: ["The [Black Moon](eugenia:L) is linked to Lilith. [Wrong](eugenia:Z)"],
-    });
-    const events: AskEvent[] = [];
-    for await (const event of askTree(
-      { provider },
-      { question: "Black Moon?", scopeId: "R", navigator },
-    ))
-      events.push(event);
-    expect(events.filter((e) => e.type === "explore" || e.type === "read")).toEqual([
-      { type: "explore", ids: ["S"] },
-      { type: "read", ids: ["L"] },
-    ]);
-    const done = events.at(-1);
-    expect(done).toMatchObject({ type: "done", cited: ["L"], consulted: ["L"] });
-    expect(provider.calls.at(-1)!.messages[0]!.content).toContain("Content of L");
-    expect(provider.calls.at(-1)!.messages[0]!.content).toContain("<step>answer</step>");
-  });
-});
-
-describe("local AI for private content", () => {
-  const remote = new FakeProvider({}, false);
-  const local = new FakeProvider({}, true);
-
-  it("blocks a private task without a local provider", () => {
-    expect(() => selectProvider({ main: remote, localOnlyForPrivate: true }, true)).toThrow(
-      AIError,
-    );
-    try {
-      selectProvider({ main: remote, localOnlyForPrivate: true }, true);
-    } catch (e) {
-      expect((e as AIError).kind).toBe("privacy");
-    }
-  });
-
-  it("uses the local provider for private content and the main one for public content", () => {
-    const selection = { main: remote, local, localOnlyForPrivate: true };
-    expect(selectProvider(selection, true).provider).toBe(local);
-    expect(selectProvider(selection, false).provider).toBe(remote);
-  });
-
-  it("reports private content sent to a remote provider", () => {
-    expect(
-      selectProvider({ main: remote, localOnlyForPrivate: false }, true).sendsPrivateToRemote,
-    ).toBe(true);
-    expect(
-      selectProvider({ main: remote, localOnlyForPrivate: false }, false).sendsPrivateToRemote,
-    ).toBe(false);
-    expect(() => selectProvider({ localOnlyForPrivate: false }, false)).toThrow(/No AI provider/);
-  });
-});
-
 describe("flashcards of a knowledge item", () => {
   it("proposes new flashcards, without duplicating existing ones", async () => {
     const provider = new FakeProvider({
@@ -374,11 +297,16 @@ describe("bridge with the wiki", async () => {
     expect(await pageText(view, node("L"))).toBe("Authors: Ada\nPublished: 1843\nSummary.");
   });
 
-  it("only offers categories and stops at knowledge items", async () => {
+  it("only offers categories, and reads a knowledge item with its flashcards", async () => {
     expect(categoryOptions(view).map((c) => c.id)).toEqual(["R", "S"]);
-    const navigator = treeNavigator(view, "private");
-    const [moon] = await navigator.children("S");
-    expect(moon).toMatchObject({ id: "K", type: "knowledge", hasChildren: false });
-    expect(await navigator.content("K")).toContain("Flashcards:\n- Which point? → The Black Moon");
+    const reader = wikiReader(view, "private", buildHierarchy(wiki.tree, []));
+    expect(await reader.read("K")).toEqual({
+      id: "K",
+      title: "Black Moon",
+      type: "knowledge",
+      path: ["Root", "Science"],
+      content:
+        "Knowledge: The Black Moon is a point.\n\nNotes\nSee the apogee.\n\nFlashcards:\n- Which point? → The Black Moon",
+    });
   });
 });

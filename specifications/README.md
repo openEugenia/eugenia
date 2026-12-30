@@ -100,11 +100,11 @@ The functional definitions come from `functional_doc/`. This table states how th
 
 | Package | Role |
 |---|---|
-| `mood` | [MooD](https://github.com/openEugenia/MooD), the library Eugenia is built on (git submodule): Markdown files as typed nodes, tree, identifiers, folder naming, link rewriting, validation, descriptions, discussions, indexes of references, embeddings. |
+| `mood` | [MooD](https://github.com/openEugenia/MooD), the library Eugenia is built on (git submodule): Markdown files as typed nodes, tree, identifiers, folder naming, link rewriting, validation, descriptions, discussions, indexes of references, embeddings, search, publication, model providers, graph. |
 | `packages/core` | TypeScript library without browser dependency, on top of MooD: the **classes** of a wiki, its two visibilities, public filtering, conversion of the earlier formats, **mastery algorithm** (§8.3). Reused by the web app and the CLI. |
 | `packages/web` | React app (SPA + PWA) deployed on GitHub Pages by the openEugenia account. |
 | `packages/cli` | Command-line tool / GitHub Action: format validation, conversion of a wiki of an earlier version, publication to the public repository, batch summary generation, initialization of a new wiki. |
-| `packages/ai` | AI provider abstraction and Eugenia's prompts (extraction, categorization, summary, answer evaluation, discussion). |
+| `packages/ai` | Eugenia's prompts and tasks (extraction, categorization, summary, answer evaluation, discussion), with the model providers and the search of MooD. |
 
 ### 4.2 Stack
 - Language: **TypeScript** everywhere.
@@ -523,10 +523,10 @@ $$m_{\text{current}}(d) = m \cdot \beta^{\,(d - e)}$$
 The user asks a question about a given scope (whole wiki or branch). The search covers **every element of the common hierarchy** of the scope (§5.10): categories, knowledge items, references and the sections of their index, discussions. Three searches are combined, and the user can leave out some of them:
 
 1. **Search by keywords**: the elements that hold the words of the question, the rarest first; no AI is needed.
-2. **Search by meaning** (owner, with embeddings set up): the question's embedding is compared with those of every element (pages, discussions, sections of the reference indexes); the closest elements of the scope are shown to Eugenia from the start, with their place in the tree, and the best ones are read right away.
-3. **Tree search**: Eugenia receives the top-level descriptions of the scope, chooses the relevant branches and **goes down** the tree (descriptions → child descriptions → contents). A reference goes down into its index: summary, sections, subsections — so a small model reads only the relevant parts of a long reference, never its full text.
+2. **Search by meaning** (owner, with embeddings set up): the question's embedding is compared with those of every element (pages, discussions, sections of the reference indexes); the closest elements of the scope are found, wherever they are in the tree.
+3. **Tree search**: Eugenia receives the top-level descriptions of the scope, keeps the elements that hold something useful, and **goes down** the relevant branches. She also judges the best elements that the two other searches found, and what she keeps comes first. A reference goes down into its index: summary, sections, subsections — so a small model reads only the relevant parts of a long reference, never its full text.
 
-Then:
+The searches are those of [MooD](https://github.com/openEugenia/MooD#search), in the common hierarchy. Eugenia then reads the content of the elements found (ten at most):
 
 1. Her answer is **based only on what she read**: no knowledge of her own, every fact cited as a clickable link to its element (page, section of a reference, discussion); if the tree does not hold the answer, she says so and points to what comes closest. The interface lists the elements the answer is based on.
 2. The exchange can be saved as a discussion of kind `question` in `discussions/`, attached to the scope.
@@ -537,7 +537,7 @@ Each reference of the library is transformed into an **index**: a tree of concep
 
 **Check against the reference**: small models tend to complete a short reference with what they remember of the document it describes. Whatever the model writes, the app keeps only what the reference backs: a proposed knowledge item whose content words are mostly absent from the reference (less than half of them) is dropped, as is a sentence of a description (less than 40 %) and a section left with neither. On a real 30 KB reference, the check removes nothing; on a two-line note, it removes what was invented.
 
-1. **Knowledge to extract**: each node also proposes the knowledge worth remembering (at most three per node): a title, a self-contained statement with its learning target in bold, and a first flashcard (question, answer). It is **proposed, never added to the wiki on its own**: the user adds it when they wish — one item, or all the items of the reference or of a section, in one click, without review — or reviews it first in the extraction (§8.1), from the reference page or from a section, skipping the highlighting. What is already in the wiki is shown as such and never added twice.
+1. **Knowledge to extract**: once the tree is made, Eugenia asks in **a separate request**, from the descriptions of the nodes, for the knowledge worth remembering (at most three per node). If this request fails, the index is kept without it, and the user is told. Each item has a title, a self-contained statement with its learning target in bold, and a first flashcard (question, answer). It is **proposed, never added to the wiki on its own**: the user adds it when they wish — one item, or all the items of the reference or of a section, in one click, without review — or reviews it first in the extraction (§8.1), from the reference page or from a section, skipping the highlighting. What is already in the wiki is shown as such and never added twice.
 2. **Where it goes**: the knowledge of a reference stays **in the category of the reference or below it** — Eugenia files it in the existing subcategories of that branch, or creates new subcategories there; a reference not filed yet is filed where its knowledge goes. The review shows only the categories of that branch.
 3. **Models**: the user chooses, in the settings or for a batch, between presets of Mistral models (OpenAI-compatible API, `reasoning_effort` when the model supports it), measured on a 30 KB text: Mistral Large with reasoning (≈ 5 min, the most detailed descriptions: about 130 words per node), Mistral Small with reasoning (≈ 40 s, about 60 words), **Mistral Small without reasoning (≈ 25 s, about 50 words, the default)**, Ministral 14B (≈ 45 s, about 70 words) and Ministral 8B (≈ 35 s, about 60 words); or another model. Long answers are streamed: a model that thinks for minutes keeps the connection active. The index is generated once; it is then read at low cost by smaller models (§8.5).
 4. **When**: automatically for a new reference and when the text of a reference changes (option in the settings), on demand from the reference page, from **Eugenia's tasks** (§11.4) — the state of the index of every reference, and the indexing of all the missing or stale ones with the chosen model — or in a batch (`eugenia index`, `--extract` to also add the proposed knowledge). Indexing runs **in the background** (two references at a time): the user keeps browsing, the progress shows in the app bar, and each index is committed when it is ready (with the reference, if the reference is not saved yet). An index is **stale** when the text of its reference changed (its fingerprint is kept with the index).
@@ -639,8 +639,10 @@ Eugenia's prompts are versioned in the app's repository, written in English, and
 - `evaluate.md`: comparison of the answer with the expected answer, with feedback and a score in [0, 1] as **structured output** (validated JSON);
 - `discuss.md`: Eugenia's role in a discussion, answering from the knowledge found in the wiki only;
 - `note.md`: answer to a quick note, compared with what the wiki says;
-- `ask.md`: questions about the tree (exploration of the common hierarchy, answer from what was read only);
-- `index-source.md`: index of a reference as a knowledge tree, and gathering of the parts of a long reference.
+- `ask.md`: questions about the tree (answer from the elements found only);
+- `propose.md`: knowledge to extract from a reference, from the sections of its index.
+
+The requests that make the index of a reference and that search the tree are those of MooD.
 
 ### 11.4 Eugenia's tasks
 What Eugenia does in the background is queued and run while the user keeps browsing: the **indexing of references** (two at a time, each reading its parts in parallel) and the **re-evaluation of descriptions** (one at a time, deepest first). Each result is committed as soon as it is done; the saving of results is serialized so that concurrent tasks never overwrite each other's pending changes. The app bar shows the progress; the **"Eugenia's tasks"** view lists the tasks in progress (with their stop button), the descriptions to re-evaluate and the state of the index of every reference, from which a batch is started with a chosen model.

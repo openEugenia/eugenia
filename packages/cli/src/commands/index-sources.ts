@@ -18,8 +18,8 @@ import {
   sourcesInBranch,
   type WikiNode,
 } from "@openeugenia/core";
+import { AiError } from "@openeugenia/mood";
 import {
-  AIError,
   createProvider,
   DEFAULT_INDEX_PRESET,
   DEFAULT_MISTRAL_URL,
@@ -149,24 +149,26 @@ export async function indexCommand(options: IndexOptions, log: Logger): Promise<
   for (const state of plan) {
     const { node } = state;
     log.info(`${bold(node.title)} ${dim(`(${state.text.length} characters)`)}`);
-    let root;
+    let indexed;
     try {
-      root = await indexSource(
+      indexed = await indexSource(
         context,
         { title: node.title, text: state.text },
         {
-          onProgress: (p) => {
-            if (p.total > 1) {
-              log.info(
-                dim(p.assembling ? "  gathering the parts…" : `  part ${p.done}/${p.total}`),
-              );
-            }
+          onProgress: ({ done, total, step }) => {
+            if (step === "proposing") log.info(dim("  choosing the knowledge to extract…"));
+            else if (step === "gathering") log.info(dim("  gathering the parts…"));
+            else if (total > 1) log.info(dim(`  part ${done}/${total}`));
           },
         },
       );
     } catch (error) {
-      if (error instanceof AIError) throw new CliError(`"${node.title}": ${error.message}`);
+      if (error instanceof AiError) throw new CliError(`"${node.title}": ${error.message}`);
       throw error;
+    }
+    const { root, failure } = indexed;
+    if (failure) {
+      log.warn(yellow(`  Knowledge to extract missing or incomplete: ${failure.message}`));
     }
     await wiki.apply(await sourceIndexChanges(wiki, node, { model, text: state.text, root }));
     const doc = readSourceIndex(wiki, node)!;
@@ -209,7 +211,7 @@ export async function indexCommand(options: IndexOptions, log: Logger): Promise<
             }${filing.categorized ? "" : dim(" (in the category of the source)")}`,
           );
         } catch (error) {
-          if (error instanceof AIError) throw new CliError(`"${node.title}": ${error.message}`);
+          if (error instanceof AiError) throw new CliError(`"${node.title}": ${error.message}`);
           throw error;
         }
       }

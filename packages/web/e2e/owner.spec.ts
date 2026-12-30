@@ -1398,8 +1398,8 @@ test.describe("Eugenia (simulated AI)", () => {
       )!,
     )![1]!;
     const calls = await installFakeClaude(page, {
-      // Goes down into the reference filed in the category, then reads a section of its index.
-      exploration: () => ({ explore: [source], read: [section], enough: false }),
+      // Goes down into the reference filed in the category, then keeps a section of its index.
+      search: { open: ["Wikipedia: Black Moon Lilith"], keep: ["Mean and true Black Moon"] },
       reply: `Astrologers compute a mean and a true Black Moon [Mean and true](eugenia:${section}).`,
     });
     await openOwner(page, repos, { ai: true });
@@ -1409,7 +1409,7 @@ test.describe("Eugenia (simulated AI)", () => {
     await page.getByRole("button", { name: "Understood, send" }).click();
     const log = page.locator(".steps-log");
     await expect(log).toContainText('Goes down into "Wikipedia: Black Moon Lilith"');
-    await expect(log).toContainText('Reads "Mean and true Black Moon"');
+    await expect(log).toContainText('Keeps "Mean and true Black Moon"');
     await expect(page.locator(".oe-card")).toContainText("a mean and a true Black Moon");
     const based = page.locator("section", { hasText: "Based on" });
     const link = based.getByRole("link", { name: "Mean and true Black Moon" });
@@ -1469,7 +1469,9 @@ test.describe("Eugenia (simulated AI)", () => {
     await expect(page.locator(".app-bar").getByText("Indexing 0/1")).toBeVisible();
     await expect(page.getByText('"Wikipedia: Lilith" is indexed.')).toBeVisible();
     await expect(page.locator(".app-bar").getByText(/Indexing/)).toHaveCount(0);
-    expect(mistral.chat).toEqual([{ model: "ministral-8b-latest", title: "Wikipedia: Lilith" }]);
+    // The index, then the knowledge to extract from it.
+    const request = { model: "ministral-8b-latest", title: "Wikipedia: Lilith" };
+    expect(mistral.chat).toEqual([request, request]);
     expect(repos.privateRepo.log()[0]).toBe('Index of "Wikipedia: Lilith"');
     expect(repos.privateRepo.read("library/wikipedia-lilith/_index/main-idea/index.md")).toContain(
       "Article of the collaborative encyclopedia",
@@ -1718,6 +1720,51 @@ test.describe("Eugenia (simulated AI)", () => {
     );
   });
 
+  test("a question also searches by meaning, and goes on without it if its model fails", async ({
+    page,
+  }) => {
+    const repos = await demoRepos();
+    const calls = await installFakeClaude(page, { search: { keep: ["Apogee"] }, reply: "Far." });
+    const mistral = await installFakeMistral(page);
+    await openOwner(page, repos, { ai: true });
+    await page.goto("?repo=alice/eugenia-wiki&view=/settings");
+    await page.getByLabel("Mistral API key").fill("mistral-test");
+    await page.getByRole("button", { name: "Save the settings" }).click();
+    await expect(page.getByText("Settings saved.")).toBeVisible();
+    await page.goto("?repo=alice/eugenia-wiki&view=/search");
+    await page.getByLabel("By meaning").check();
+    await page.getByRole("button", { name: "Index 32 elements" }).click();
+    await page.getByRole("button", { name: "Understood, send" }).click();
+    await expect(page.getByText("32 / 32 elements indexed")).toBeVisible();
+
+    const question = "What is the name of the point of an orbit farthest from the Earth?";
+    const ask = async (): Promise<void> => {
+      await page.getByLabel("Your question").fill(question);
+      await page.getByRole("button", { name: "Ask Eugenia" }).click();
+    };
+    await page.goto("?repo=alice/eugenia-wiki&view=/ask");
+    await ask();
+    const consent = page.getByRole("button", { name: "Understood, send" });
+    const answer = page.locator(".oe-card", { hasText: "Far." });
+    await expect(consent.or(answer)).toBeVisible();
+    if (await consent.isVisible()) await consent.click();
+    await expect(answer).toBeVisible();
+    const log = page.locator(".steps-log");
+    await expect(log).toContainText(/Found .*"Apogee"/);
+    await expect(log).toContainText('Keeps "Apogee"');
+    // What the AI kept comes first in what she reads.
+    expect(calls.at(-1)!.messages[0]!.content).toContain("<read>\n### Apogee (knowledge, ");
+    expect(mistral.embeddings.at(-1)).toEqual([question]);
+
+    await page.route("https://api.mistral.ai/v1/embeddings", (route) =>
+      route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, body: "down" }),
+    );
+    await ask();
+    await expect(page.getByText(/Search by meaning unavailable/)).toBeVisible();
+    await expect(log).toContainText('Keeps "Apogee"');
+    await expect(answer).toBeVisible();
+  });
+
   test("search by meaning: indexing in one commit, then pages close to a question", async ({
     page,
   }) => {
@@ -1813,11 +1860,7 @@ test.describe("Eugenia (simulated AI)", () => {
     const repos = await demoRepos();
     const lilith = "01M6DP0H707WPFZNQATGBZG5SB";
     const calls = await installFakeClaude(page, {
-      exploration: () => ({
-        explore: ["01M6B8TE80FWZWZ9A13320JP2Z"],
-        read: [lilith],
-        enough: false,
-      }),
+      search: { keep: ["Lilith"] },
       reply: `Your wiki says [Lilith](eugenia:${lilith}) is a demon of Jewish tradition.`,
     });
     await openOwner(page, repos, { ai: true });

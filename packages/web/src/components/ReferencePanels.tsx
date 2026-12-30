@@ -28,7 +28,7 @@ import {
   useSourceIndex,
 } from "../lib/indexing.ts";
 import { href } from "../lib/router.ts";
-import { useTasks } from "../lib/tasks.ts";
+import { useTasks, type Task } from "../lib/tasks.ts";
 import { hasIndexing } from "../lib/settings.ts";
 import { useSettings } from "../store/settings.ts";
 import { errorMessage, toast } from "../store/ui.ts";
@@ -110,6 +110,11 @@ export const INDEX_STATUS_LABELS: Record<SourceIndexStatus, string> = {
   missing: "Not indexed",
 };
 
+const STEP_LABELS: Record<NonNullable<Task["step"]>, string> = {
+  gathering: "Gathering the parts of the reference…",
+  proposing: "Choosing the knowledge to extract…",
+};
+
 /** Progress of the indexing of a reference, if it is queued or running. */
 export function IndexingProgress({ sourceId }: { sourceId: string }) {
   const job = useTasks((s) => s.tasks[sourceId]);
@@ -119,8 +124,8 @@ export function IndexingProgress({ sourceId }: { sourceId: string }) {
       <Spinner small label="Indexing" />
       {job.status === "queued"
         ? "Waiting to be indexed…"
-        : job.assembling
-          ? "Gathering the parts of the reference…"
+        : job.step
+          ? STEP_LABELS[job.step]
           : job.total > 1
             ? `Reading the reference: part ${Math.min(job.done + 1, job.total)} of ${job.total}…`
             : "Eugenia is reading the reference…"}

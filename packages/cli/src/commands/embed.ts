@@ -13,12 +13,12 @@ import {
   vectorItems,
   type WikiNode,
 } from "@openeugenia/core";
+import { AiError, embedTexts } from "@openeugenia/mood";
 import {
-  AIError,
   createProvider,
   DEFAULT_EMBEDDING_MODEL,
   DEFAULT_MISTRAL_URL,
-  embedTexts,
+  embedderOf,
   isLocalUrl,
   type AIProvider,
   type ProviderConfig,
@@ -124,12 +124,12 @@ export async function embedCommand(options: EmbedOptions, log: Logger): Promise<
   let vectors: number[][];
   try {
     vectors = await embedTexts(
-      provider,
+      embedderOf(provider),
       plan.map((e) => e.text),
-      { onProgress: (done, total) => log.info(dim(`  ${done}/${total}`)) },
+      { onProgress: ({ done, total }) => log.info(dim(`  ${done}/${total}`)) },
     );
   } catch (error) {
-    if (error instanceof AIError) throw new CliError(error.message);
+    if (error instanceof AiError) throw new CliError(error.message);
     throw error;
   }
   const computed = new Map(plan.map((e, i) => [e.id, vectors[i]!]));

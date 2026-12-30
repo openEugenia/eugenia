@@ -1,9 +1,9 @@
 /**
  * Questions about the tree (§8.5). The search covers the whole common hierarchy of the scope:
  * categories and knowledge, the references filed in them (and the sections of their index), the
- * discussions placed in them. Eugenia goes down the tree from the descriptions (tree search),
- * starting from the elements closest in meaning to the question (exhaustive search, with search
- * by meaning set up), then answers from what she read only, citing it.
+ * discussions placed in them. Elements are found by their words, by their meaning (with search by
+ * meaning set up) and by going down the tree from the descriptions, as the user chose; Eugenia then
+ * answers from what was found only, citing it.
  */
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
@@ -17,7 +17,13 @@ import {
   Square,
 } from "lucide-react";
 import { isCategory, newMessage } from "@openeugenia/core";
-import { askTree, isAbortError, type TreeEntry } from "@openeugenia/ai";
+import {
+  citedIds,
+  isAbortError,
+  streamAnswer,
+  type KnowledgeExcerpt,
+  type WikiSearchStep,
+} from "@openeugenia/ai";
 import { Breadcrumb, InfoBox, Spinner } from "../components/common.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { NodePicker } from "../components/NodePicker.tsx";
@@ -26,7 +32,7 @@ import { commitDiscussion, newConversation, saveMessages } from "../lib/conversa
 import { elementLink } from "../lib/discussions.ts";
 import { peekHandoff, takeHandoff } from "../lib/handoff.ts";
 import { useCanEdit, useDerived, useIsOwner, useReveal } from "../lib/hooks.ts";
-import { branchInvolvesPrivate, chosenSearch, hierarchyNavigator } from "../lib/retrieval.ts";
+import { branchInvolvesPrivate, searchWiki } from "../lib/retrieval.ts";
 import { href, navigate } from "../lib/router.ts";
 import { hasEmbeddings } from "../lib/settings.ts";
 import { useSettings } from "../store/settings.ts";
@@ -34,23 +40,19 @@ import { errorMessage, toast } from "../store/ui.ts";
 import { useWiki } from "../store/wiki.ts";
 
 interface Step {
-  kind: "found" | "explore" | "read";
+  kind: WikiSearchStep["kind"];
   titles: string[];
 }
 
 /** Element the answer is based on. */
-interface Consulted {
-  id: string;
-  title: string;
-  type: string;
-  path: string[];
+interface Consulted extends Omit<KnowledgeExcerpt, "content"> {
   cited: boolean;
 }
 
 const STEP_LABELS: Record<Step["kind"], string> = {
-  found: "Found by meaning",
-  explore: "Goes down into",
-  read: "Reads",
+  found: "Found",
+  opened: "Goes down into",
+  kept: "Keeps",
 };
 
 export function AskView({ id }: { id?: string }) {
@@ -107,56 +109,20 @@ export function AskView({ id }: { id?: string }) {
     try {
       const involvesPrivate = owner && branchInvolvesPrivate(derived, scope.id);
       const context = await taskContext(involvesPrivate, controller.signal);
-      const navigator = hierarchyNavigator(derived, owner);
-      const { candidates, maxRounds } = await chosenSearch(derived, owner, text, scope.id, {
-        limit: 10,
-        maxRounds: 4,
-        signal: controller.signal,
+      const knowledge = await searchWiki(context, derived, owner, text, scope.id, {
+        onStep: ({ kind, elements }) =>
+          setSteps((s) => [...s, { kind, titles: elements.map((e) => e.title) }]),
       });
-      const entries = new Map<string, TreeEntry>();
-      const resolve = async (eid: string): Promise<TreeEntry | undefined> => {
-        if (!entries.has(eid)) {
-          const entry = await navigator.resolve(eid);
-          if (entry) entries.set(eid, entry);
-        }
-        return entries.get(eid);
-      };
-      let answering = false;
-      for await (const event of askTree(context, {
-        question: text,
-        scopeId: scope.id,
-        navigator,
-        candidates,
-        autoRead: 3,
-        maxRounds,
-      })) {
-        if (event.type === "found" || event.type === "explore" || event.type === "read") {
-          const titles = await Promise.all(
-            event.ids.map(async (eid) => (await resolve(eid))?.title ?? eid),
-          );
-          setSteps((s) => [...s, { kind: event.type, titles }]);
-        } else if (event.type === "answer") {
-          setAnswer((a) => a + event.text);
-          if (!answering) response.reveal();
-          answering = true;
-        } else if (event.type === "done") {
-          const cited = new Set(event.cited);
-          const list = await Promise.all(
-            event.consulted.map(async (eid): Promise<Consulted> => {
-              const entry = await resolve(eid);
-              return {
-                id: eid,
-                title: entry?.title ?? eid,
-                type: entry?.type ?? "",
-                path: entry?.path ?? [],
-                cited: cited.has(eid),
-              };
-            }),
-          );
-          setConsulted(list.sort((a, b) => Number(b.cited) - Number(a.cited)));
-          setDone(true);
-        }
+      let written = "";
+      for await (const piece of streamAnswer(context, { question: text, knowledge })) {
+        if (!written) response.reveal();
+        written += piece;
+        setAnswer(written);
       }
+      const cited = new Set(citedIds(written));
+      const list = knowledge.map((k): Consulted => ({ ...k, cited: cited.has(k.id) }));
+      setConsulted(list.sort((a, b) => Number(b.cited) - Number(a.cited)));
+      setDone(true);
     } catch (error) {
       if (!isAbortError(error)) toast(errorMessage(error), "error");
     } finally {
@@ -241,7 +207,7 @@ export function AskView({ id }: { id?: string }) {
               <li key={i}>
                 {s.kind === "found" ? (
                   <Sparkles aria-hidden="true" />
-                ) : s.kind === "explore" ? (
+                ) : s.kind === "opened" ? (
                   <FolderSearch aria-hidden="true" />
                 ) : (
                   <BookOpen aria-hidden="true" />

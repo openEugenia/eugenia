@@ -14,6 +14,7 @@ import {
   type SimilarityHit,
   type VectorItem,
 } from "@openeugenia/core";
+import { embedTexts, type EmbedTextsOptions } from "@openeugenia/mood";
 import { useWiki } from "../store/wiki.ts";
 import { embeddingAccess } from "./ai.ts";
 import type { Derived, Workspace } from "./workspace.ts";
@@ -64,15 +65,15 @@ export interface IndexingResult {
 /** Computes the missing or stale embeddings of `items` and stages them (no commit). */
 export async function stageEmbeddings(
   items: readonly VectorItem[],
-  options: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {},
+  options: EmbedTextsOptions = {},
 ): Promise<{ changes: FileChange[]; skippedPrivate: number; indexed: number }> {
   const todo = items.filter((e) => e.status !== "current");
   if (todo.length === 0) return { changes: [], skippedPrivate: 0, indexed: 0 };
   const { provider, allowsPrivate } = await embeddingAccess(todo.some((e) => !e.isPublic));
   const plan = allowsPrivate ? todo : todo.filter((e) => e.isPublic);
-  const { embedTexts } = await import("@openeugenia/ai");
+  const { embedderOf } = await import("@openeugenia/ai");
   const vectors = await embedTexts(
-    provider,
+    embedderOf(provider),
     plan.map((e) => e.text),
     options,
   );
@@ -88,7 +89,7 @@ export async function stageEmbeddings(
 /** Computes the missing or stale embeddings and saves them in a single commit. */
 export async function indexEmbeddings(
   index: SemanticIndex,
-  options: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {},
+  options: EmbedTextsOptions = {},
 ): Promise<IndexingResult> {
   const { changes, skippedPrivate, indexed } = await stageEmbeddings(index.items, options);
   if (changes.length > 0) {
@@ -108,10 +109,10 @@ export async function semanticSearch(
   limit = 20,
 ): Promise<SimilarityHit[]> {
   const { provider } = await embeddingAccess();
-  const { embedQuery } = await import("@openeugenia/ai");
-  const vector = await embedQuery(provider, query, signal);
+  const { embedderOf } = await import("@openeugenia/ai");
+  const [vector] = await embedTexts(embedderOf(provider), [query], signal ? { signal } : {});
   return rankBySimilarity(
-    vector,
+    vector!,
     index.items.flatMap((e) => (e.vector ? [{ id: e.elementId, vector: e.vector }] : [])),
     limit,
   );

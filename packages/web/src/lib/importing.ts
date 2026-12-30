@@ -7,6 +7,7 @@
  * kept beside its reference, as its original (a personal file, never published).
  */
 import { createPage, joinPath, type FileChange, type ReferenceKind } from "@openeugenia/core";
+import { paragraphs } from "@openeugenia/mood/text";
 import { transcriptionProvider } from "./ai.ts";
 import { audioDuration, audioLimits, needsParts, splitAudio } from "./audio.ts";
 import { fileToBase64, safeFileName } from "./files.ts";
@@ -55,7 +56,7 @@ async function transcribe(
   isPrivate: boolean,
   onStep?: (step: ImportStep, detail?: string) => void,
 ): Promise<string> {
-  const { AIError, transcribeAudio, transcriptParagraphs } = await import("@openeugenia/ai");
+  const { AIError, transcribeAudio } = await import("@openeugenia/ai");
   const provider = await transcriptionProvider(isPrivate);
   const limits = audioLimits(provider.info.label);
   if (!needsParts(file.size, await audioDuration(file), limits)) {
@@ -72,7 +73,7 @@ async function transcribe(
   }
   const text = texts.join(" ").trim();
   if (!text) throw new AIError("invalid_output", "Nothing was understood in this recording.");
-  return transcriptParagraphs(text);
+  return paragraphs(text);
 }
 
 /**

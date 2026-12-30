@@ -20,15 +20,10 @@ import {
   type DiscussionMessage,
   type WikiNode,
 } from "@openeugenia/core";
-import {
-  gatherKnowledge,
-  isAbortError,
-  streamDiscussion,
-  type KnowledgeExcerpt,
-} from "@openeugenia/ai";
+import { isAbortError, streamDiscussion, type KnowledgeExcerpt } from "@openeugenia/ai";
 import { taskContext } from "./ai.ts";
 import { pathTitles, portableLinks, relatedPages } from "./discussions.ts";
-import { chosenSearch, hierarchyNavigator, inBranch } from "./retrieval.ts";
+import { inBranch, readerOf, searchWiki } from "./retrieval.ts";
 import { uncommittedPaths } from "./pending.ts";
 import type { Derived } from "./workspace.ts";
 import { useReading } from "../store/reading.ts";
@@ -71,11 +66,8 @@ async function subjectOf(derived: Derived, id: string | undefined): Promise<Subj
       content: page.virtual ? "" : parsePage(await workspace.readText(page.indexPath)).body,
     };
   const source = pageById(tree, id);
-  const navigator = hierarchyNavigator(derived, true);
-  const section = source && (await navigator.resolve(id));
-  if (!section) return undefined;
-  const { title, type, path = [] } = section;
-  return { id, page: source, title, type, path, content: await navigator.content(id) };
+  const section = source && (await readerOf(derived, true).read(id));
+  return section && { ...section, page: source };
 }
 
 /**
@@ -109,22 +101,16 @@ export async function answer(input: {
   // A discussion is personal and private: its content always counts as private.
   const context = await taskContext(true, signal);
   const subject = await subjectOf(derived, about);
-  const question = subject ? `${text}\n\n(Discussion about "${subject.title}")` : text;
   const scopeId = scopeOf(derived, subject);
   const mayRead = (page: WikiNode): boolean => inBranch(derived, scopeId, page.id);
   let knowledge: KnowledgeExcerpt[] = [];
   input.onSearching?.(true);
   try {
-    const options = { limit: 8, maxRounds: 2, signal };
-    const searched = subject ? `${text}\n\n${subject.title}` : text;
-    const found = await chosenSearch(derived, true, searched, scopeId, options);
-    knowledge = await gatherKnowledge(context, {
-      question,
-      scopeId,
-      navigator: hierarchyNavigator(derived, true),
-      candidates: found.candidates.filter((c) => c.id !== subject?.id && c.id !== discussion.id),
-      autoRead: 4,
-      maxRounds: found.maxRounds,
+    const query = subject ? `${text}\n\n(About "${subject.title}")` : text;
+    knowledge = await searchWiki(context, derived, true, query, scopeId, {
+      limit: 8,
+      maxRequests: 6,
+      without: discussion.id ? [discussion.id] : [],
     });
   } catch (error) {
     if (isAbortError(error)) throw error;

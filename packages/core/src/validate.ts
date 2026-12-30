@@ -1,6 +1,5 @@
 /** Validation of a wiki: what MooD says of its nodes, and the rules of Eugenia. */
 import type { WikiView } from "./operations.ts";
-import { publicSummaryProblems } from "./publish.ts";
 import { joinPath } from "./text.ts";
 import { isDiscussionPath, spaceOf } from "./tree.ts";
 import { Quiz } from "./classes.ts";
@@ -30,6 +29,7 @@ export function validateWiki(
     // The repository may have other files, that Eugenia does not read.
     if (!spaceOf(config, path) && !path.startsWith(`${config.discussions}/`)) continue;
     if (code === "broken-link" && options.links === false) continue;
+    if (code === "public-under-private") continue; // one of those of the tree
     const node = repository.at(path);
     problems.push({
       level: WARNINGS.has(code) ? "warning" : level,
@@ -50,9 +50,6 @@ export function validateWiki(
         path: node.indexPath,
         nodeId: node.id,
       });
-    const summary = node.isPublic && node.summaries.public;
-    if (summary)
-      problems.push(...publicSummaryProblems(tree, node, repository.read(summary.path) ?? ""));
   }
 
   for (const file of files.values()) {
@@ -67,7 +64,7 @@ export function validateWiki(
   }
   for (const quiz of repository.find(Quiz)) {
     const path = joinPath(quiz.path, "index.md");
-    if (quiz.visibility !== "public" || !isDiscussionPath(config, path)) continue;
+    if (quiz.attributes.visibility !== "public" || !isDiscussionPath(config, path)) continue;
     problems.push({
       level: "warning",
       code: "public-quiz",

@@ -1,6 +1,6 @@
 import type { PromptName, PromptOverrides, PromptVariables } from "../prompts/index.ts";
 import { renderPrompt } from "../prompts/index.ts";
-import type { AIProvider } from "../types.ts";
+import type { AIProvider } from "../providers.ts";
 
 /** Common context of Eugenia's tasks. */
 export interface TaskContext {
@@ -25,23 +25,4 @@ export function withSignal<T extends object>(
 export function excerpt(text: string, max: number): string {
   const clean = text.trim();
   return clean.length <= max ? clean : `${clean.slice(0, max)}\n[…]`;
-}
-
-/** Splits a long text into chunks of at most `max` characters, at paragraph boundaries. */
-export function splitText(text: string, max = 12000): { text: string; offset: number }[] {
-  if (text.length <= max) return [{ text, offset: 0 }];
-  const chunks: { text: string; offset: number }[] = [];
-  let start = 0;
-  while (start < text.length) {
-    let end = Math.min(text.length, start + max);
-    if (end < text.length) {
-      const paragraph = text.lastIndexOf("\n\n", end);
-      const sentence = text.lastIndexOf(". ", end);
-      if (paragraph > start + max / 2) end = paragraph + 2;
-      else if (sentence > start + max / 2) end = sentence + 2;
-    }
-    chunks.push({ text: text.slice(start, end), offset: start });
-    start = end;
-  }
-  return chunks;
 }

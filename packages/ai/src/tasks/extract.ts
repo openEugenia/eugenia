@@ -3,7 +3,8 @@
  * proposals are chosen afterwards, for the whole document (see `categorize.ts`).
  */
 import { z } from "zod";
-import { excerpt, splitText, systemPrompt, withSignal, type TaskContext } from "./context.ts";
+import { splitText } from "@openeugenia/mood/text";
+import { excerpt, systemPrompt, withSignal, type TaskContext } from "./context.ts";
 
 export const HighlightsSchema = z.object({
   highlights: z.array(z.object({ quote: z.string(), reason: z.string() })),
@@ -93,17 +94,21 @@ export function locateQuote(
   return { start, end };
 }
 
+/** Longest text read in a request, in characters. */
+const MAX_CHUNK = 12_000;
+
 /** Step 2: Eugenia highlights the candidate knowledge of the text. */
 export async function highlightKnowledge(context: TaskContext, text: string): Promise<Highlight[]> {
   const highlights: Highlight[] = [];
-  for (const chunk of splitText(text)) {
+  let offset = 0;
+  for (const chunk of splitText(text, MAX_CHUNK)) {
     const result = await context.provider.json(
       withSignal(context, {
         system: systemPrompt(context, "extract"),
         messages: [
           {
             role: "user" as const,
-            content: `<step>highlight</step>\n<text>\n${chunk.text}\n</text>`,
+            content: `<step>highlight</step>\n<text>\n${chunk}\n</text>`,
           },
         ],
         schema: HighlightsSchema,
@@ -113,11 +118,11 @@ export async function highlightKnowledge(context: TaskContext, text: string): Pr
     );
     let cursor = 0;
     for (const item of result.highlights) {
-      const position = locateQuote(chunk.text, item.quote, cursor);
+      const position = locateQuote(chunk, item.quote, cursor);
       if (!position) continue;
       cursor = position.start;
-      const start = chunk.offset + position.start;
-      const end = chunk.offset + position.end;
+      const start = offset + position.start;
+      const end = offset + position.end;
       if (highlights.some((h) => h.start === start && h.end === end)) continue;
       highlights.push({
         id: highlightId(),
@@ -128,6 +133,7 @@ export async function highlightKnowledge(context: TaskContext, text: string): Pr
         origin: "eugenia",
       });
     }
+    offset += chunk.length;
   }
   return highlights.sort((a, b) => a.start - b.start || a.end - b.end);
 }

@@ -93,15 +93,16 @@ notifications, social features (similarity between wikis, public discussions, ne
 
 ```
 mood/     MooD, the library Eugenia is built on (git submodule, its own repository): Markdown files
-          as typed nodes, their tree, links, descriptions, discussions, indexes and embeddings.
+          as typed nodes, their tree, links, descriptions, discussions, indexes and embeddings,
+          search, publication, model providers (Claude through the official SDK,
+          OpenAI-compatible, Ollama), and the graph.
 packages/
   core/   Data model, on top of MooD: the classes of a wiki, its three spaces (wiki, library,
-          discussions) and their common hierarchy, visibility, publication, conversion of the
-          earlier formats, mastery algorithm. No browser or Node dependency.
-  ai/     Eugenia: providers (Claude through the official SDK, OpenAI-compatible, Ollama),
-          prompts (prompts/*.md) and tasks (extraction, categorization, flashcards,
-          descriptions, evaluation, discussion, quick note, indexing of references, questions
-          about the tree).
+          discussions) and their common hierarchy, visibility, publication of a wiki, conversion
+          of the earlier formats, mastery algorithm. No browser or Node dependency.
+  ai/     Eugenia: her prompts (prompts/*.md) and tasks (extraction, categorization, flashcards,
+          descriptions, evaluation, discussion, quick note, knowledge to extract from the
+          references, questions about the tree).
   cli/    `eugenia init | validate | publish | summarize | index | embed | migrate`, built into a
           single file and used by the publication action.
   web/    React app (PWA): views, git synchronization, offline copy.

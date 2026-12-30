@@ -13,8 +13,8 @@ can check what the AI is asked, and they can be **overridden** in a wiki: a
 | `evaluate.md` | Comparing a quiz answer with the expected answer: feedback and score in [0, 1] (§8.3). |
 | `discuss.md` | Eugenia's role in a discussion opened from a page, answering from the knowledge of the wiki only (§8.4). |
 | `note.md` | Answer to a quick note: candidate knowledge, what the wiki says about it, source leads (§8.4). |
-| `ask.md` | Questions about the tree: exploring the common hierarchy (categories, knowledge, sources and the sections of their index, discussions), then answering from what was read only, with citations (§8.5). |
-| `index-source.md` | Indexing a source: describing its whole content as a knowledge tree, with the knowledge worth extracting (stored in the `_index/` folder of the source), read later at low cost (§8.6). |
+| `ask.md` | Questions about the wiki: answering from the elements that the search found only, with citations (§8.5). The requests that go down the tree are those of MooD. |
+| `propose.md` | Knowledge to extract from a reference, proposed from the sections of its index, each with a first flashcard (§8.6). The request that makes the index itself is the one of MooD. |
 | `categories.md` | Suggesting subcategories for a category (§8.1). |
 
 An optional YAML frontmatter is ignored. Available variables: `{{wiki_title}}`, `{{today}}`.

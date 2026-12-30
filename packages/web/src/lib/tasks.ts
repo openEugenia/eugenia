@@ -18,6 +18,7 @@ import {
   type KnowledgeNode,
   type SummaryScope,
 } from "@openeugenia/core";
+import type { IndexProgress } from "@openeugenia/ai";
 import { useSettings } from "../store/settings.ts";
 import { errorMessage, toast } from "../store/ui.ts";
 import { canEdit, useWiki } from "../store/wiki.ts";
@@ -42,7 +43,8 @@ export interface Task {
   preset?: string;
   done: number;
   total: number;
-  assembling: boolean;
+  /** Indexing: what follows the reading of the parts. */
+  step?: IndexProgress["step"] | undefined;
   controller: AbortController;
 }
 
@@ -100,7 +102,6 @@ export function queueTasks(list: readonly NewTask[]): void {
         status: "queued",
         done: 0,
         total: 1,
-        assembling: false,
         controller: new AbortController(),
       };
     }
@@ -153,7 +154,7 @@ async function runIndexing(task: Task): Promise<boolean> {
     const state = await sourceIndexState(workspace, node);
     const context = await indexingContext(!node.isPublic, controller.signal, task.preset);
     const { indexSource } = await import("@openeugenia/ai");
-    const root = await indexSource(
+    const { root, failure } = await indexSource(
       context,
       { title: node.title, text: state.text },
       {
@@ -161,12 +162,18 @@ async function runIndexing(task: Task): Promise<boolean> {
           patchTask(task.key, {
             done: p.done,
             total: Math.max(1, p.total),
-            assembling: p.assembling === true,
+            step: p.step,
           }),
       },
     );
     if (controller.signal.aborted) return false;
     await exclusive(() => saveIndex(sourceId, context.provider.info.model, state.text, root));
+    if (failure) {
+      toast(
+        `"${node.title}" is indexed, but the knowledge to extract is missing or incomplete: ${errorMessage(failure)}`,
+        "error",
+      );
+    }
     return true;
   } catch (error) {
     if (!(await isAbort(error))) toast(`Indexing "${node.title}": ${errorMessage(error)}`, "error");

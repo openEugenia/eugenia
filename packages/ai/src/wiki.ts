@@ -1,26 +1,25 @@
 /**
  * Bridge between the wiki model (@openeugenia/core) and Eugenia's tasks: data sent for
- * descriptions, categories offered during extraction, tree navigation and prompts overridden
- * by the wiki.
+ * descriptions, categories offered during extraction, search in the common hierarchy and prompts
+ * overridden by the wiki.
  */
 import {
   ancestors,
   basename,
-  buildHierarchy,
   dirname,
-  discussionAncestors,
+  Discussion,
   discussionText,
-  findIndexNode,
-  indexAncestry,
-  hierarchyAncestors,
+  Flashcard,
   isCategory,
-  isSearchableDiscussion,
+  joinPath,
   markdownToText,
+  moodNode,
   needsSummary,
   readDiscussion,
   parseFlashcardBody,
   parseKnowledgeBody,
   parsePage,
+  readProposals,
   readSourceIndex,
   parseSummary,
   PROMPTS_DIR,
@@ -28,19 +27,28 @@ import {
   type ExtractionPlan,
   type Hierarchy,
   type KnowledgeCandidate,
-  type SourceIndexNode,
+  type PageFields,
   type PageType,
-  type PlacedDiscussion,
   type SummaryDocument,
   type SummaryScope,
   type WikiNode,
   type WikiView,
 } from "@openeugenia/core";
+import {
+  Message,
+  Reference,
+  Section,
+  type Embedder,
+  type Node,
+  type Places,
+  type SearchKind,
+  type SearchStep,
+} from "@openeugenia/mood";
 import { isPromptName, type PromptOverrides } from "./prompts/index.ts";
-import { isAbortError } from "./errors.ts";
-import type { TreeEntry, TreeNavigator } from "./tasks/ask.ts";
+import { aiOf, isAbortError } from "./providers.ts";
+import type { KnowledgeExcerpt } from "./tasks/ask.ts";
 import { categorizeKnowledge } from "./tasks/categorize.ts";
-import type { TaskContext } from "./tasks/context.ts";
+import { withSignal, type TaskContext } from "./tasks/context.ts";
 import type { CategoryOption } from "./tasks/extract.ts";
 import type { SummaryInput } from "./tasks/summarize.ts";
 
@@ -89,16 +97,17 @@ export async function pageText(
       .join("\n\n");
   }
   if (node.type === "reference") {
-    const f = doc.fields;
-    const record = [
-      f.authors?.length ? `Authors: ${f.authors.join(", ")}` : "",
-      f.published ? `Published: ${f.published}` : "",
-      f.url ? `URL: ${f.url}` : "",
-    ].filter(Boolean);
-    return [...record, markdownToText(doc.body)].filter(Boolean).join("\n");
+    return [...recordLines(doc.fields), markdownToText(doc.body)].filter(Boolean).join("\n");
   }
   return markdownToText(doc.body);
 }
+
+const recordLines = ({ authors, published, url }: PageFields): string[] =>
+  [
+    authors?.length ? `Authors: ${authors.join(", ")}` : "",
+    published ? `Published: ${published}` : "",
+    url ? `URL: ${url}` : "",
+  ].filter(Boolean);
 
 async function summaryBody(
   view: Pick<WikiView, "readText">,
@@ -179,203 +188,172 @@ export function categoryOptions(
   return out;
 }
 
-export interface NavigatorOptions {
-  /** Descriptions already read, by path. */
-  summaries?: ReadonlyMap<string, SummaryDocument>;
-  /** Common hierarchy (discussions placed in the tree); without it, no discussion. */
-  hierarchy?: Hierarchy;
+/** What a search goes through, and how. */
+export interface WikiSearchOptions {
+  /** Kinds of search to run together (default: all those that have a model). */
+  kinds?: readonly SearchKind[];
+  /** Maximum number of nodes found (default: 10). */
+  limit?: number;
+  /** Maximum number of requests to go down the tree (default: 12). */
+  maxRequests?: number;
+  /** Model of the search by meaning. */
+  embedder?: Embedder;
+  /** Elements left out, with what they contain: the conversation being held, for example. */
+  without?: readonly string[];
+  /** What the search is doing, with the identifiers and titles of the elements. */
+  onStep?(step: WikiSearchStep): void;
+}
+
+export interface WikiSearchStep {
+  kind: SearchStep["kind"];
+  elements: { id: string; title: string }[];
+}
+
+/** What Eugenia reads of a wiki, as the common hierarchy shows it. */
+export interface WikiReader {
+  /** Title, type, place and content of an element: a page, a section of an index, a discussion. */
+  read(id: string): Promise<KnowledgeExcerpt | undefined>;
+  /**
+   * Searches an element and what it contains, with the search of MooD, and reads what it finds. A
+   * message is read with its whole discussion.
+   */
+  search(
+    context: TaskContext,
+    query: string,
+    scopeId: string,
+    options?: WikiSearchOptions,
+  ): Promise<KnowledgeExcerpt[]>;
 }
 
 /**
- * Navigation in the common hierarchy for questions (§8.5), limited to a scope: categories, then
- * their knowledge items, the references filed in them and the discussions placed in them; a reference
- * goes down into the sections of its index. The content of a knowledge item includes its
- * flashcards; the content of an indexed reference is its index summary, not its full text.
- * In the public scope, only public elements are shown.
+ * Reads the common hierarchy (§8.5): categories, then their knowledge items, the references filed
+ * in them and the discussions placed in them; a reference goes down into the sections of its index.
+ * The content of a knowledge item includes its flashcards; the content of an indexed reference is
+ * its index summary, not its full text. In the public scope, only public elements are read.
  */
-export function treeNavigator(
-  view: WikiView,
-  scope: SummaryScope,
-  options: NavigatorOptions = {},
-): TreeNavigator {
-  const { summaries } = options;
-  const tree = view.tree;
-  const hierarchy = options.hierarchy ?? buildHierarchy(tree, []);
-  const visible = (node: WikiNode): boolean => scope === "private" || node.isPublic;
-  const visibleDiscussion = (d: PlacedDiscussion): boolean =>
-    isSearchableDiscussion(d.meta) && (scope === "private" || d.meta.visibility === "public");
-  const indexes = new Map<string, SourceIndexNode | null>();
-  const indexOf = (source: WikiNode): SourceIndexNode | null => {
-    let index = indexes.get(source.id);
-    if (index === undefined) {
-      index = source.sourceIndex?.root ? (readSourceIndex(view, source)?.root ?? null) : null;
-      indexes.set(source.id, index);
-    }
-    return index;
+export function wikiReader(view: WikiView, scope: SummaryScope, hierarchy: Hierarchy): WikiReader {
+  const { tree, repository } = view;
+  const isVisible = (node: Node): boolean => scope === "private" || node.is_public;
+  const discussionPath = (node: Node): string => joinPath(node.path, "index.md");
+  const pageOf = (node: Node): WikiNode | undefined => tree.byPath.get(node.path);
+  const nodeOf = (id: string): Node | undefined => {
+    const page = tree.nodes.get(id);
+    return page ? moodNode(view, page) : repository.get(id);
   };
-  const discussionsAt = (id: string): PlacedDiscussion[] =>
-    (hierarchy.discussionsAt.get(id) ?? []).filter(visibleDiscussion);
-  const navigable = (node: WikiNode): WikiNode[] => {
-    if (node.type !== "category") return [];
-    return [
-      ...scopedChildren(tree, node, scope),
-      ...(hierarchy.sourcesAt.get(node.id) ?? []).filter(visible),
-    ];
-  };
-  const pagePath = (node: WikiNode): string[] => hierarchyAncestors(tree, node).map((a) => a.title);
+  const idOf = (node: Node): string => pageOf(node)?.id ?? node.id;
+  const nodesOf = (ids: readonly string[]): Node[] =>
+    ids.map(nodeOf).filter((node) => node !== undefined);
 
-  const pageEntry = async (node: WikiNode, withPath: boolean): Promise<TreeEntry> => {
-    const kids = navigable(node);
-    let description = node.description;
-    let hasChildren = kids.length > 0 || discussionsAt(node.id).length > 0;
-    if (node.type === "reference") {
-      const index = indexOf(node);
-      if (index?.description) description = index.description;
-      hasChildren ||= (index?.children.length ?? 0) > 0;
-    }
-    const file = scope === "public" ? node.summaries.public : node.summaries.private;
-    if (kids.length > 0 && file) {
-      try {
-        description = await summaryBody(view, file.path, summaries);
-      } catch {
-        // unreadable description: keep the short description
-      }
-    }
-    const entry: TreeEntry = {
-      id: node.id,
-      title: node.title,
-      type: PAGE_TYPE_LABELS[node.type],
-      hasChildren,
+  /** What contains a node: the category of a reference, the page of a discussion, its folder. */
+  const placeOf = (node: Node): Node | undefined => {
+    if (node instanceof Discussion)
+      return nodeOf(hierarchy.placeOf.get(discussionPath(node)) ?? tree.rootId);
+    if (node instanceof Reference) return nodeOf(pageOf(node)?.filedIn ?? tree.rootId);
+    return node.parent ?? undefined;
+  };
+  const places: Places = {
+    above(node) {
+      const above: Node[] = [];
+      for (let at = placeOf(node); at && !above.includes(at); at = placeOf(at)) above.unshift(at);
+      return above;
+    },
+    below: (node) => [
+      ...node.children,
+      ...nodesOf((hierarchy.sourcesAt.get(idOf(node)) ?? []).map((source) => source.id)),
+      ...nodesOf((hierarchy.discussionsAt.get(idOf(node)) ?? []).map((d) => d.meta.id)),
+    ],
+  };
+  const treeFrom = (root: Node, without: ReadonlySet<string>): Node[] => {
+    const found = new Set<Node>();
+    const visit = (node: Node): void => {
+      if (found.has(node) || without.has(idOf(node)) || !isVisible(node)) return;
+      found.add(node);
+      places.below(node).forEach(visit);
     };
-    if (description) entry.description = description;
-    if (withPath) entry.path = pagePath(node);
-    return entry;
+    visit(root);
+    return [...found];
   };
-  const sectionEntry = (source: WikiNode, node: SourceIndexNode, path?: string[]): TreeEntry => {
-    const entry: TreeEntry = {
-      id: node.id,
-      title: node.name,
-      type: "section",
-      hasChildren: node.children.length > 0,
-    };
-    if (node.description) entry.description = node.description;
-    if (path) entry.path = path;
-    return entry;
-  };
-  const discussionEntry = (d: PlacedDiscussion, withPath: boolean): TreeEntry => {
-    const entry: TreeEntry = {
-      id: d.meta.id,
-      title: d.meta.title || "Discussion",
-      type: d.meta.kind === "discussion" ? "discussion" : `discussion (${d.meta.kind})`,
-      hasChildren: false,
-    };
-    if (d.meta.preview) entry.description = d.meta.preview;
-    if (withPath) entry.path = discussionAncestors(tree, hierarchy, d.path).map((a) => a.title);
-    return entry;
-  };
-  /** Reference and node of a section, if visible. */
-  const section = (
-    id: string,
-  ): { source: WikiNode; index: SourceIndexNode; node: SourceIndexNode } | undefined => {
-    const ref = tree.sections.get(id);
-    const source = ref ? tree.nodes.get(ref.sourceId) : undefined;
-    if (!ref || !source || source.type !== "reference" || !visible(source)) return undefined;
-    const index = indexOf(source);
-    const node = index ? findIndexNode(index, ref.key) : undefined;
-    return index && node ? { source, index, node } : undefined;
-  };
-  const discussion = (id: string): PlacedDiscussion | undefined => {
-    const d = hierarchy.discussionById.get(id);
-    return d && visibleDiscussion(d) ? d : undefined;
-  };
+  /** The element that shows a node: the discussion of a message, otherwise the node itself. */
+  const elementOf = (node: Node): Node =>
+    node instanceof Message ? (node.discussion ?? node) : node;
 
-  return {
-    entry(id) {
-      const node = tree.nodes.get(id);
-      if (!node || !visible(node)) return undefined;
-      const entry: TreeEntry = {
-        id: node.id,
-        title: node.title,
-        type: PAGE_TYPE_LABELS[node.type],
-        hasChildren: navigable(node).length > 0,
-      };
-      if (node.description) entry.description = node.description;
-      return entry;
-    },
-    async resolve(id) {
-      const node = tree.nodes.get(id);
-      if (node) return visible(node) && !node.virtual ? pageEntry(node, true) : undefined;
-      const found = section(id);
-      if (found) {
-        // Enclosing sections, between the reference and the section.
-        const between = indexAncestry(found.index, found.node.key).slice(1, -1);
-        const path = [...pagePath(found.source), found.source.title, ...between.map((n) => n.name)];
-        return sectionEntry(found.source, found.node, path);
-      }
-      const d = discussion(id);
-      return d ? discussionEntry(d, true) : undefined;
-    },
-    async children(id) {
-      const found = section(id);
-      if (found) return found.node.children.map((child) => sectionEntry(found.source, child));
-      const node = tree.nodes.get(id);
-      if (!node || !visible(node)) return [];
-      const out: TreeEntry[] = await Promise.all(navigable(node).map((n) => pageEntry(n, false)));
-      if (node.type === "reference") {
-        const index = indexOf(node);
-        for (const child of index?.children ?? []) out.push(sectionEntry(node, child));
-      }
-      for (const d of discussionsAt(node.id)) out.push(discussionEntry(d, false));
-      return out;
-    },
-    async content(id) {
-      const found = section(id);
-      if (found) {
-        const { node } = found;
-        const subsections = node.children.map((c) => c.name);
+  const contentOf = async (node: Node): Promise<string> => {
+    if (node instanceof Discussion)
+      return discussionText(readDiscussion(view, discussionPath(node)));
+    if (node instanceof Section) {
+      const facts = readProposals(repository, node).map((k) => `- ${markdownToText(k.statement)}`);
+      const subsections = node.children.map((child) => child.title);
+      return [
+        node.content,
+        facts.length > 0 ? `Key facts:\n${facts.join("\n")}` : "",
+        subsections.length > 0 ? `Subsections: ${subsections.join("; ")}.` : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+    }
+    const page = pageOf(node);
+    if (!page) return "";
+    if (page.type === "reference") {
+      const index = readSourceIndex(view, page)?.root;
+      if (index) {
+        const { fields } = parsePage(await view.readText(page.indexPath));
+        const sections = index.children.map((child) => child.name);
         return [
-          node.description,
-          node.knowledge.length > 0
-            ? `Key facts:\n${node.knowledge.map((k) => `- ${markdownToText(k.statement)}`).join("\n")}`
-            : "",
-          subsections.length > 0 ? `Subsections: ${subsections.join("; ")}.` : "",
+          ...recordLines(fields),
+          `Summary of the reference (from its index): ${index.description}`,
+          sections.length > 0 ? `Sections: ${sections.join("; ")}.` : "",
         ]
           .filter(Boolean)
-          .join("\n\n");
+          .join("\n");
       }
-      const d = discussion(id);
-      if (d) return discussionText(readDiscussion(view, d.path));
-      const node = tree.nodes.get(id);
-      if (!node || !visible(node)) return "";
-      if (node.type === "reference") {
-        const index = indexOf(node);
-        if (index) {
-          const doc = parsePage(await view.readText(node.indexPath));
-          const f = doc.fields;
-          return [
-            f.authors?.length ? `Authors: ${f.authors.join(", ")}` : "",
-            f.published ? `Published: ${f.published}` : "",
-            f.url ? `URL: ${f.url}` : "",
-            `Summary of the reference (from its index): ${index.description}`,
-            index.children.length > 0
-              ? `Sections: ${index.children.map((c) => c.name).join("; ")}.`
-              : "",
-          ]
-            .filter(Boolean)
-            .join("\n");
-        }
-      }
-      const text = await pageText(view, node);
-      if (node.type !== "knowledge") return text;
-      const cards = await Promise.all(
-        scopedChildren(tree, node, scope)
-          .filter((c) => c.type === "flashcard")
-          .map(async (c) => {
-            const card = parseFlashcardBody(parsePage(await view.readText(c.indexPath)).body);
-            return `- ${markdownToText(card.question)} → ${markdownToText(card.answer)}`;
-          }),
+    }
+    const text = await pageText(view, page);
+    if (page.type !== "knowledge") return text;
+    const cards = node.children
+      .filter((child) => child instanceof Flashcard && isVisible(child))
+      .map((card) => parseFlashcardBody(card.content))
+      .map((card) => `- ${markdownToText(card.question)} → ${markdownToText(card.answer)}`);
+    return cards.length > 0 ? `${text}\n\nFlashcards:\n${cards.join("\n")}` : text;
+  };
+  const typeOf = (node: Node): string => {
+    const kind = node instanceof Discussion ? node.attributes.kind : undefined;
+    return typeof kind === "string" ? `discussion (${kind})` : node.type;
+  };
+  const read = async (node: Node): Promise<KnowledgeExcerpt> => ({
+    id: idOf(node),
+    title: node.title,
+    type: typeOf(node),
+    path: places.above(node).map((above) => above.title),
+    content: await contentOf(node),
+  });
+
+  return {
+    async read(id) {
+      const node = nodeOf(id);
+      return node && isVisible(node) ? read(elementOf(node)) : undefined;
+    },
+    async search(context, query, scopeId, { without = [], onStep, ...options } = {}) {
+      const root = nodeOf(scopeId);
+      if (!root) return [];
+      const nodes = treeFrom(root, new Set(without));
+      const results = await repository.search(
+        query,
+        withSignal(context, {
+          ...options,
+          scope: { tree: () => nodes },
+          ai: aiOf(context.provider, { effort: "low" }),
+          places,
+          onStep: ({ kind, nodes }: SearchStep): void => {
+            const elements = new Set(nodes.map(elementOf));
+            onStep?.({
+              kind,
+              elements: [...elements].map((node) => ({ id: idOf(node), title: node.title })),
+            });
+          },
+        }),
       );
-      return cards.length > 0 ? `${text}\n\nFlashcards:\n${cards.join("\n")}` : text;
+      const elements = new Set(results.map((result) => elementOf(result.node)));
+      return Promise.all([...elements].map(read));
     },
   };
 }

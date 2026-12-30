@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PROMPTS, extractJson, PROMPT_NAMES, renderPrompt } from "../src/index.ts";
+import { DEFAULT_PROMPTS, PROMPT_NAMES, renderPrompt } from "../src/index.ts";
 
 describe("prompts", () => {
   it("embeds the up-to-date prompts/*.md files", () => {
@@ -20,8 +20,8 @@ describe("prompts", () => {
       "evaluate",
       "extract",
       "flashcards",
-      "index-source",
       "note",
+      "propose",
       "summarize",
     ]);
   });
@@ -40,14 +40,5 @@ describe("prompts", () => {
       { wiki_title: "W" },
     );
     expect(text).toBe("Be strict with W.");
-  });
-});
-
-describe("JSON extraction", () => {
-  it("reads raw JSON, surrounded by text or in a code block", () => {
-    expect(extractJson('{"a": 1}')).toEqual({ a: 1 });
-    expect(extractJson('Here: {"a": {"b": "}"}} end')).toEqual({ a: { b: "}" } });
-    expect(extractJson('```json\n{"a": [1, 2]}\n```')).toEqual({ a: [1, 2] });
-    expect(() => extractJson("nothing")).toThrow();
   });
 });

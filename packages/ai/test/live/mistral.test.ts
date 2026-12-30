@@ -14,12 +14,12 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { rankBySimilarity } from "@openeugenia/core";
+import { embedTexts } from "@openeugenia/mood";
 import {
   createProvider,
   DEFAULT_EMBEDDING_MODEL,
   DEFAULT_INDEX_MODEL,
-  embedQuery,
-  embedTexts,
+  embedderOf,
   evaluateAnswer,
   indexSource,
   summarizeNode,
@@ -111,7 +111,7 @@ describe.skipIf(!KEY)("Mistral, real API", () => {
       const { provider } = mistral("ministral-3b-latest", "invalid-key");
       await expect(
         provider.complete({ system: "", messages: [{ role: "user", content: "Hello" }] }),
-      ).rejects.toMatchObject({ name: "AIError", kind: "auth", status: 401 });
+      ).rejects.toMatchObject({ name: "ProviderError", kind: "auth", status: 401 });
     });
   });
 
@@ -188,7 +188,7 @@ describe.skipIf(!KEY)("Mistral, real API", () => {
   });
 
   describe("embeddings (mistral-embed)", () => {
-    const { provider } = mistral(DEFAULT_EMBEDDING_MODEL);
+    const embedder = embedderOf(mistral(DEFAULT_EMBEDDING_MODEL).provider);
     const pages: Record<string, string> = {
       apogee:
         "Apogee\n\nThe apogee is the point of the orbit of a body around the Earth where it is farthest from it.",
@@ -202,11 +202,11 @@ describe.skipIf(!KEY)("Mistral, real API", () => {
 
     it("finds the page that answers a question, with no word in common", async () => {
       const ids = Object.keys(pages);
-      const vectors = await embedTexts(provider, Object.values(pages));
+      const vectors = await embedTexts(embedder, Object.values(pages));
       expect(vectors.map((v) => v.length)).toEqual([1024, 1024, 1024, 1024]);
       const items = ids.map((id, i) => ({ id, vector: vectors[i]! }));
       const best = async (query: string): Promise<string | undefined> =>
-        rankBySimilarity(await embedQuery(provider, query), items)[0]?.id;
+        rankBySimilarity((await embedTexts(embedder, [query]))[0]!, items)[0]?.id;
       expect(await best("How far can a satellite move away from our planet?")).toBe("apogee");
       expect(await best("demonic figure of Hebrew legends")).toBe("lilith");
       expect(await best("philosopher who doubts everything except his own existence")).toBe(
@@ -218,8 +218,8 @@ describe.skipIf(!KEY)("Mistral, real API", () => {
   describe("indexing a source (Mistral Large)", () => {
     const { provider } = mistral(DEFAULT_INDEX_MODEL);
 
-    it("describes a source as a knowledge tree that follows its plan", async () => {
-      const tree = await indexSource(
+    it("describes a source as a tree that follows its plan, with the knowledge to extract", async () => {
+      const { root: tree, failure } = await indexSource(
         { provider, variables: { wiki_title: "My knowledge" } },
         {
           title: "Photosynthesis",
@@ -234,6 +234,7 @@ describe.skipIf(!KEY)("Mistral, real API", () => {
           ].join("\n"),
         },
       );
+      expect(failure).toBeUndefined();
       expect(tree.name).toMatch(/photosynthesis/i);
       const topics = tree.children.map((c) => c.name.toLowerCase()).join(" | ");
       expect(topics).toMatch(/light/);
@@ -242,6 +243,7 @@ describe.skipIf(!KEY)("Mistral, real API", () => {
       const text = JSON.stringify(tree);
       expect(text).toMatch(/NADPH/);
       expect(text).toMatch(/stroma/);
+      expect(text).toMatch(/"statement":"[^"]*\*\*/);
     });
   });
 });

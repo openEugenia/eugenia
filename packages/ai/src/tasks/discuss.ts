@@ -3,7 +3,7 @@
  * immediately answers with candidate knowledge and reference leads).
  */
 import type { DiscussionKind } from "@openeugenia/core";
-import type { ChatMessage, GenerateRequest } from "../types.ts";
+import type { ChatMessage, GenerateRequest } from "../providers.ts";
 import { knowledgeBlock, type KnowledgeExcerpt } from "./ask.ts";
 import { excerpt, systemPrompt, withSignal, type TaskContext } from "./context.ts";
 

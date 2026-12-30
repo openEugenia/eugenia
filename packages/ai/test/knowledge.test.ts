@@ -8,21 +8,13 @@ import {
 } from "@openeugenia/core";
 import {
   AIError,
-  askTree,
-  assembleTree,
-  createProvider,
   discussionRequest,
   categoryOptions,
-  gatherKnowledge,
-  groundedness,
-  groundedTree,
   indexExtractionPlan,
   indexSource,
-  KnowledgeNodeSchema,
-  messageText,
-  mergeDuplicates,
-  treeNavigator,
-  type AskEvent,
+  citedIds,
+  streamAnswer,
+  wikiReader,
   type GenerateRequest,
   type IndexProgress,
   type JsonRequest,
@@ -37,218 +29,120 @@ const leaf = (name: string, description = `About ${name}.`): KnowledgeNode => ({
 });
 
 describe("indexing a reference", () => {
-  it("validates a recursive knowledge tree", () => {
-    const tree = {
-      name: "A",
-      description: "a",
-      knowledge: [{ title: "Fact", statement: "**A** is a fact.", question: "What?", answer: "A" }],
-      children: [{ ...leaf("B"), children: [leaf("C")] }],
-    };
-    expect(KnowledgeNodeSchema.parse(tree)).toEqual(tree);
-    expect(KnowledgeNodeSchema.safeParse({ name: "A", children: [] }).success).toBe(false);
+  const outline = (title: string, description: string, children: unknown[] = []): unknown => ({
+    title,
+    description,
+    children,
   });
-
-  it("describes a short reference in a single request", async () => {
-    const tree = {
-      name: "Photosynthesis",
-      description: "Light into sugar.",
-      knowledge: [],
-      children: [leaf("Calvin cycle")],
-    };
-    const provider = new FakeProvider({ json: [tree] });
-    const progress: IndexProgress[] = [];
-    const result = await indexSource(
-      { provider, variables: { wiki_title: "My wiki" } },
-      { title: "Photosynthesis", text: "# Photosynthesis\n\nLight into sugar: the Calvin cycle." },
-      { onProgress: (p) => progress.push(p) },
-    );
-    expect(result).toEqual(tree);
-    expect(provider.calls).toHaveLength(1);
-    const request = provider.calls[0] as JsonRequest<unknown>;
-    expect(request.name).toBe("knowledge_tree");
-    expect(request.system).toContain("hierarchical knowledge tree");
-    expect(request.messages[0]!.content).toContain("<step>tree</step>");
-    expect(request.messages[0]!.content).not.toContain("<part>");
-    expect(progress.at(-1)).toEqual({ done: 1, total: 1 });
+  const item = (section: number, title: string, statement: string): unknown => ({
+    section,
+    title,
+    statement,
+    question: "Question?",
+    answer: "",
   });
+  const text =
+    "# Lilith\n\nLilith is a demon. She comes from Mesopotamia.\n\nThe Black Moon is an apogee.";
+  const tree = outline("Lilith", "Lilith is a demon.", [
+    outline("Origins", "She comes from Mesopotamia."),
+    outline("Black Moon", "The Black Moon is an apogee."),
+  ]);
 
-  it("reads a long reference in parts, then gathers their topics", async () => {
-    // The words of the tree are in the reference: nothing is left out as unfounded.
-    const paragraph = (n: number): string =>
-      `Paragraph ${n}: first, second, origins, more, myths, astrology, whole. ${"word ".repeat(30)}`;
-    // The words of the tree are in the reference: nothing is left out as unfounded.
-    const text = Array.from({ length: 6 }, (_, i) => paragraph(i)).join("\n\n");
+  it("makes the tree, then asks for the knowledge to extract in another request", async () => {
     const provider = new FakeProvider({
       json: [
+        { value: tree },
         {
-          name: "Part 1",
-          description: "First.",
-          knowledge: [],
-          children: [leaf("Origins"), leaf("Myths")],
-        },
-        {
-          name: "Part 2",
-          description: "Second.",
-          knowledge: [],
-          children: [leaf("Origins", "More origins."), leaf("Astrology")],
-        },
-        {
-          name: "Lilith",
-          description: "The whole reference.",
-          groups: [
-            { name: "Origins", description: "Where it comes from.", members: ["P1.1", "p2.1"] },
-            { name: "Astrology", description: "", members: ["P2.2", "P9.9"] },
+          knowledge: [
+            item(2, "Origin", "**Lilith** comes from Mesopotamia."),
+            // Said twice, not in the reference, or for a section that does not exist.
+            item(3, "Same origin", "Lilith comes from **Mesopotamia**."),
+            item(1, "Kabbalah", "In Kabbalah, she represents the feminine principle."),
+            item(9, "Demon", "**Lilith** is a demon."),
           ],
         },
       ],
     });
     const progress: IndexProgress[] = [];
-    const result = await indexSource(
-      { provider },
+    const { root, failure } = await indexSource(
+      { provider, variables: { wiki_title: "My wiki" } },
       { title: "Lilith", text },
-      { partSize: Math.ceil(text.length / 2) + 10, onProgress: (p) => progress.push(p) },
+      { onProgress: (p) => progress.push(p) },
     );
-    expect(provider.calls[0]!.messages[0]!.content).toContain("<part>1 of 2</part>");
-    expect(provider.calls[2]!.messages[0]!.content).toContain("<step>assemble</step>");
-    expect(provider.calls[2]!.messages[0]!.content).toContain(
-      "- P2.2 | Astrology | About Astrology.",
+    expect(failure).toBeUndefined();
+    expect(root).toMatchObject({ name: "Lilith", description: "Lilith is a demon." });
+    expect(root.knowledge).toEqual([]);
+    expect(root.children.map((c) => [c.name, c.knowledge!.map((k) => k.title)])).toEqual([
+      ["Origins", ["Origin"]],
+      ["Black Moon", []],
+    ]);
+    expect(root.children[0]!.knowledge![0]).not.toHaveProperty("section");
+
+    const [first, second] = provider.calls as JsonRequest<unknown>[];
+    expect(provider.calls).toHaveLength(2);
+    expect(first!.messages[0]!.content).toContain(`<source>\n${text}\n</source>`);
+    expect(first).toMatchObject({ effort: "high", stream: true });
+    // The second one reads what the first one wrote, not the whole reference.
+    expect(second!.system).toContain('("My wiki")');
+    expect(second!.messages[0]!.content).toBe(
+      "<title>Lilith</title>\n<sections>\n### 1. Lilith\nLilith is a demon.\n\n### 2. Origins\nIn: Lilith\nShe comes from Mesopotamia.\n\n### 3. Black Moon\nIn: Lilith\nThe Black Moon is an apogee.\n</sections>",
     );
-    expect(result.name).toBe("Lilith");
-    expect(result.description).toBe("The whole reference.");
-    // Duplicates merged within a group; a single-topic group keeps its topic; leftovers kept.
-    expect(result.children.map((c) => c.name)).toEqual(["Origins", "Astrology", "Myths"]);
-    expect(result.children[0]).toEqual({
-      name: "Origins",
-      description: "About Origins.\n\nMore origins.",
-      knowledge: [],
-      children: [],
-    });
-    expect(progress.some((p) => p.assembling)).toBe(true);
+    expect(progress.at(-1)).toEqual({ done: 1, total: 1, step: "proposing" });
   });
 
-  it("splits a part whose tree is cut off", async () => {
-    const text = Array.from(
-      { length: 8 },
-      (_, i) => `Paragraph ${i}, topic ${i}. ${"word ".repeat(40)}`,
-    ).join("\n\n");
-    let calls = 0;
-    const provider = new FakeProvider({});
+  it("studies the sections of a long reference in several requests", async () => {
+    const provider = new FakeProvider({
+      json: [
+        { value: tree },
+        { knowledge: [item(1, "Demon", "**Lilith** is a demon."), item(3, "Early", "An apogee.")] },
+        { knowledge: [item(2, "Origin", "**Lilith** comes from Mesopotamia.")] },
+        { knowledge: [] },
+      ],
+    });
+    const { root } = await indexSource({ provider }, { title: "Lilith", text }, { batchSize: 40 });
+    const requests = provider.calls.slice(1).map((c) => c.messages[0]!.content);
+    expect(requests).toHaveLength(3);
+    expect(requests[0]).toContain("<part>1 of 3</part>");
+    expect(requests[0]).not.toContain("<proposed>");
+    expect(requests[2]).toContain("<proposed>\n- Demon\n- Origin\n</proposed>");
+    // Each request only proposes for its own sections.
+    expect(root.knowledge!.map((k) => k.title)).toEqual(["Demon"]);
+    expect(root.children.map((c) => c.knowledge!.length)).toEqual([1, 0]);
+  });
+
+  it("splits a request whose answer is cut off", async () => {
+    const provider = new FakeProvider({ json: [{ value: tree }] });
+    const answer = provider.json.bind(provider);
+    const sizes: number[] = [];
     provider.json = async <T>(request: JsonRequest<T>): Promise<T> => {
-      provider.calls.push(request);
-      calls++;
-      if (calls === 1) throw new AIError("invalid_output", "cut off");
-      if (request.name === "assembly")
-        return { name: "Whole", description: "All.", groups: [] } as T;
-      return {
-        name: `Half ${calls}`,
-        description: "",
-        knowledge: [],
-        children: [leaf(`Topic ${calls}`)],
-      } as T;
+      if (request.name !== "knowledge") return answer(request);
+      const size = request.messages[0]!.content.match(/^### /gm)!.length;
+      sizes.push(size);
+      if (size > 1) throw new AIError("invalid_output", "cut off");
+      return { knowledge: [] } as T;
     };
-    const result = await indexSource({ provider }, { title: "Long", text }, { minPartSize: 100 });
-    expect(result.name).toBe("Whole");
-    expect(result.children.map((c) => c.name)).toEqual(["Topic 2", "Topic 3"]);
-    expect(provider.calls[1]!.messages[0]!.content).toContain("<part>1 of 2</part>");
+    const { failure } = await indexSource({ provider }, { title: "Lilith", text });
+    expect(failure).toBeUndefined();
+    expect(sizes).toEqual([3, 2, 1, 1, 1]);
   });
 
-  it("keeps only what the reference says", () => {
-    // A two-line note on a Wikipedia article, completed by a small model with what it knows.
-    const source =
-      "# Wikipedia: Lilith\n\nArticle of the collaborative encyclopedia on the figure of Lilith, from Mesopotamian mythology to medieval Jewish traditions.";
-    const tree = groundedTree(
-      {
-        name: "Lilith",
-        description:
-          "Lilith is a figure originating from Mesopotamian mythology and later integrated into medieval Jewish traditions. Her identity spans roles as a child-killing demon, Adam's first wife, and a symbol of female empowerment.",
-        knowledge: [
-          {
-            title: "Lilith in Kabbalah",
-            statement:
-              "**In Kabbalah, Lilith represents the feminine principle of the left side**.",
-            question: "How is Lilith depicted in Kabbalah?",
-            answer: "As the feminine principle of the left side",
-          },
-          {
-            title: "Origins of Lilith",
-            statement: "**Lilith** goes from Mesopotamian mythology to medieval Jewish traditions.",
-            question: "Where does the figure of Lilith come from?",
-            answer: "Mesopotamian mythology",
-          },
-        ],
-        children: [leaf("Kabbalah and Jewish mysticism", "She is linked to the sitra achra.")],
-      },
-      source,
-    );
-    expect(tree.description).toBe(
-      "Lilith is a figure originating from Mesopotamian mythology and later integrated into medieval Jewish traditions.",
-    );
-    expect(tree.knowledge!.map((k) => k.title)).toEqual(["Origins of Lilith"]);
-    expect(tree.children).toEqual([]);
-    expect(groundedness("**Lilith** comes from Mesopotamian mythology.", source)).toBeGreaterThan(
-      0.6,
-    );
-  });
-
-  it("keeps the topics in order without a plan", () => {
-    const tree = assembleTree(
-      "Title",
-      [{ ...leaf("P1"), children: [leaf("A")] }, leaf("Alone")],
-      null,
-    );
-    expect(tree).toMatchObject({ name: "Title", description: "About P1.\n\nAbout Alone." });
-    expect(tree.children.map((c) => c.name)).toEqual(["A", "Alone"]);
-    expect(mergeDuplicates([leaf("Été"), leaf("ete", "Other.")])).toHaveLength(1);
-  });
-});
-
-describe("reasoning models (content in chunks)", () => {
-  it("keeps the text of the answer, without the reasoning", async () => {
-    expect(messageText("plain")).toBe("plain");
-    expect(
-      messageText([
-        { type: "thinking", thinking: [{ type: "text", text: "hmm" }] },
-        { type: "text", text: '{"a":' },
-        { type: "text", text: "1}" },
-      ]),
-    ).toBe('{"a":1}');
-    expect(messageText(null)).toBe("");
-
-    const calls: Record<string, unknown>[] = [];
-    const respond = (content: unknown, finish = "stop"): Response =>
-      Response.json({ choices: [{ message: { content }, finish_reason: finish }] });
-    const queue = [
-      respond([
-        { type: "thinking", thinking: [] },
-        { type: "text", text: '{"name":"Paris"}' },
-      ]),
-      respond([{ type: "text", text: '{"name":' }], "length"),
-    ];
-    const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-      calls.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-      return queue.shift()!;
-    }) as typeof fetch;
-    const provider = createProvider(
-      {
-        kind: "openai",
-        baseUrl: "https://api.mistral.ai/v1",
-        model: "mistral-large-latest",
-        apiKey: "k",
-      },
-      { fetch: fetchImpl },
-    );
-    const { z } = await import("zod");
-    const schema = z.object({ name: z.string() });
-    expect(await provider.json({ system: "S", messages: [], schema, name: "city" })).toEqual({
-      name: "Paris",
-    });
-    // A truncated answer is not requested again in another format.
-    await expect(
-      provider.json({ system: "S", messages: [], schema, name: "city" }),
-    ).rejects.toMatchObject({
-      kind: "invalid_output",
-    });
-    expect(calls).toHaveLength(2);
+  it("keeps the tree when the second request fails, but not when it is stopped", async () => {
+    const failing = (error: Error): FakeProvider => {
+      const provider = new FakeProvider({ json: [{ value: tree }] });
+      const answer = provider.json.bind(provider);
+      provider.json = async <T>(request: JsonRequest<T>): Promise<T> => {
+        if (request.name === "knowledge") throw error;
+        return answer(request);
+      };
+      return provider;
+    };
+    const input = { title: "Lilith", text };
+    const provider = failing(new AIError("rate_limit", "Too many requests."));
+    const { root, failure } = await indexSource({ provider }, input);
+    expect(root.children).toHaveLength(2);
+    expect(failure).toMatchObject({ message: "Too many requests." });
+    const stopped = failing(new DOMException("Stopped", "AbortError"));
+    await expect(indexSource({ provider: stopped }, input)).rejects.toThrow("Stopped");
   });
 });
 
@@ -315,84 +209,120 @@ describe("search in the common hierarchy", async () => {
     [...wiki.discussions].map(([path, meta]) => ({ path, meta })),
   );
 
+  /** Answers like a model that reads the lists of MooD: titles to keep, titles to open. */
+  const readingTree = (keep: string[], open: string[], text: string[] = []): FakeProvider => {
+    const provider = new FakeProvider({ text });
+    provider.json = async <T>(request: JsonRequest<T>): Promise<T> => {
+      provider.calls.push(request);
+      const lines = [...request.messages[0]!.content.matchAll(/^(\d+)\. (.+?) \((.*?)\):?/gm)];
+      const numbers = (titles: string[], mark = ""): number[] =>
+        lines
+          .filter((l) => titles.includes(l[2]!) && l[3]!.includes(mark))
+          .map((l) => Number(l[1]));
+      const kept = numbers(keep).map((number) => ({ number, relevance: "answers" }));
+      return { value: { keep: kept, open: numbers(open, "can be opened") } } as T;
+    };
+    return provider;
+  };
+  const shown = (provider: FakeProvider): string[] =>
+    provider.calls.map((c) => /<nodes>\n([\s\S]*)\n<\/nodes>/.exec(c.messages[0]!.content)![1]!);
+
   it("goes from categories to references, the sections of their index and discussions", async () => {
-    const navigator = treeNavigator(view, "private", { hierarchy });
-    const children = await navigator.children("REL");
-    expect(children.map((c) => `${c.id}:${c.type}:${c.hasChildren}`)).toEqual([
-      "K:knowledge:true",
-      "SRC:reference:true",
-      "SEC:reference:false",
+    const reader = wikiReader(wiki, "private", hierarchy);
+    const provider = readingTree(["Lilitu", "Chat"], ["Religion", "Article on Lilith", "Origins"]);
+    const steps: string[] = [];
+    const found = await reader.search({ provider }, "Lilith?", "R", {
+      kinds: ["tree"],
+      onStep: ({ kind, elements }) => steps.push(`${kind}: ${elements.map((e) => e.title)}`),
+    });
+    expect(steps).toEqual([
+      "opened: Religion",
+      "opened: Article on Lilith",
+      "opened: Origins",
+      "kept: Lilitu",
     ]);
-    // The description of an indexed reference is the summary of its index.
-    expect(children[1]!.description).toBe("From Mesopotamia to astrology.");
-    expect((await navigator.children("K")).map((c) => c.id)).toEqual(["D"]);
-    expect((await navigator.children("SRC")).map((c) => `${c.id} ${c.title}`)).toEqual([
-      `${S["origins"]} Origins`,
-      `${S["black-moon"]} Black Moon`,
+    const [first, second, third, fourth] = shown(provider);
+    expect(first).toContain("1. Root (category)");
+    expect(first).toContain("2. Religion (category, can be opened)");
+    // The references filed in a category; the description of one is the summary of its index.
+    expect(second).toContain("In Root › Religion:");
+    expect(second).toContain("Lilith (knowledge, can be opened): Lilith is a demon.");
+    expect(second).toContain(
+      "Article on Lilith (reference, can be opened): From Mesopotamia to astrology.",
+    );
+    expect(second).toContain("Secret (reference): Hidden.");
+    expect(third).toContain("In Root › Religion › Article on Lilith:\n1. Origins (section, can be");
+    expect(fourth).toContain("1. Lilitu (section): Wind demons.");
+    // Quizzes are not searched.
+    expect(shown(provider).join()).not.toContain("Quiz");
+    expect(found).toEqual([
+      {
+        id: S["origins/lilitu"]!,
+        title: "Lilitu",
+        type: "section",
+        path: ["Root", "Religion", "Article on Lilith", "Origins"],
+        content: "Wind demons.",
+      },
     ]);
-    expect((await navigator.children(S.origins!)).map((c) => c.id)).toEqual([S["origins/lilitu"]!]);
+  });
+
+  it("reads each kind of element, with what it contains", async () => {
+    const reader = wikiReader(wiki, "private", hierarchy);
     // The content of a section includes the knowledge it proposes.
-    expect(await navigator.content(S.origins!)).toBe(
+    expect((await reader.read(S.origins!))!.content).toBe(
       "Lilith comes from Mesopotamia.\n\nKey facts:\n- Lilith comes from Mesopotamia.\n\nSubsections: Lilitu.",
     );
-    expect(await navigator.content("SRC")).toContain("Summary of the reference (from its index)");
-    expect(await navigator.content("SRC")).not.toContain("Full text.");
-    expect(await navigator.content("D")).toBe("Chat\n\nUser: Is Lilith a demon?");
-    expect(await navigator.resolve(S["origins/lilitu"]!)).toMatchObject({
-      title: "Lilitu",
-      type: "section",
-      path: ["Root", "Religion", "Article on Lilith", "Origins"],
-    });
-    expect(await navigator.resolve("D")).toMatchObject({ path: ["Root", "Religion", "Lilith"] });
-    // Quizzes are not searched.
-    expect(await navigator.resolve("Q")).toBeUndefined();
+    const article = (await reader.read("SRC"))!;
+    expect(article.path).toEqual(["Root", "Religion"]);
+    expect(article.content).toContain("Summary of the reference (from its index)");
+    expect(article.content).not.toContain("Full text.");
+    const chat = {
+      id: "D",
+      title: "Chat",
+      type: "discussion",
+      path: ["Root", "Religion", "Lilith"],
+      content: "Chat\n\nUser: Is Lilith a demon?",
+    };
+    expect(await reader.read("D")).toEqual(chat);
+    // A message is read with its discussion, unless it is the one being held.
+    const provider = new FakeProvider();
+    const search = (without: string[] = []) =>
+      reader.search({ provider }, "a demon", "K", { kinds: ["keywords"], without });
+    expect((await search()).map((k) => k.id).sort()).toEqual(["D", "K"]);
+    expect((await search(["D"])).map((k) => k.id)).toEqual(["K"]);
+    expect(provider.calls).toEqual([]);
+    expect(await reader.search({ provider }, "a demon", "unknown")).toEqual([]);
   });
 
-  it("only shows public elements in the public scope", async () => {
-    const navigator = treeNavigator(view, "public", { hierarchy });
-    expect((await navigator.children("REL")).map((c) => c.id)).toEqual(["K", "SRC"]);
-    expect(await navigator.resolve("D")).toBeUndefined();
-    expect(await navigator.resolve("SEC")).toBeUndefined();
+  it("only reads public elements in the public scope", async () => {
+    const reader = wikiReader(wiki, "public", hierarchy);
+    const provider = readingTree([], ["Religion", "Lilith"]);
+    await reader.search({ provider }, "Lilith?", "R", { kinds: ["tree"] });
+    const all = shown(provider).join("\n");
+    expect(all).toContain("Article on Lilith");
+    expect(all).not.toMatch(/Secret|Chat/);
+    expect(await reader.read("D")).toBeUndefined();
+    expect(await reader.read("SEC")).toBeUndefined();
   });
 
-  it("starts from the elements found by meaning, and only cites what was read", async () => {
-    const navigator = treeNavigator(view, "private", { hierarchy });
-    const provider = new FakeProvider({
-      json: [{ explore: [], read: [], enough: true }],
-      text: [`Lilith comes from [Origins](eugenia:${S["origins"]}). [Unread](eugenia:K)`],
+  it("searches in the scope, and answers from what was read only", async () => {
+    const reader = wikiReader(wiki, "private", hierarchy);
+    const provider = new FakeProvider({ text: ["From [Origins](eugenia:X)."] });
+    const knowledge = await reader.search({ provider }, "Black Moon apogee", "REL", {
+      kinds: ["keywords"],
+      limit: 1,
     });
-    const events: AskEvent[] = [];
-    for await (const event of askTree(
-      { provider },
-      {
-        question: "Where does Lilith come from?",
-        scopeId: "R",
-        navigator,
-        candidates: [
-          { id: S.origins!, score: 0.82 },
-          { id: "Q", score: 0.8 },
-        ],
-        autoRead: 1,
-      },
-    ))
-      events.push(event);
-    expect(events.slice(0, 2)).toEqual([
-      { type: "found", ids: [S.origins!] },
-      { type: "read", ids: [S.origins!] },
-    ]);
-    const exploration = provider.calls[0]!.messages[0]!.content;
-    expect(exploration).toContain(
-      `- ${S["origins"]} | Origins | section | has children | in: Root › Religion › Article on Lilith | found by meaning (82%)`,
+    expect(knowledge.map((k) => k.id)).toEqual([S["black-moon"]!]);
+    const context = { provider };
+    let answer = "";
+    for await (const text of streamAnswer(context, { question: "Where?", knowledge }))
+      answer += text;
+    expect(citedIds(answer)).toEqual(["X"]);
+    const [request] = provider.calls;
+    expect(request!.system).toContain("using only what you have read");
+    expect(request!.messages[0]!.content).toBe(
+      `<question>\nWhere?\n</question>\n<read>\n### Black Moon (section, ${S["black-moon"]})\nIn: Root › Religion › Article on Lilith\nThe apogee of the Moon.\n</read>`,
     );
-    expect(exploration).toContain(
-      `### Origins (section, ${S["origins"]})\nIn: Root › Religion › Article on Lilith`,
-    );
-    expect(provider.calls[1]!.system).toContain("using only what you have read");
-    expect(events.at(-1)).toMatchObject({
-      type: "done",
-      cited: [S.origins!],
-      consulted: [S.origins!],
-    });
   });
 
   it("files the knowledge proposed by the index, or puts it in the category of the reference", async () => {
@@ -431,20 +361,9 @@ describe("search in the common hierarchy", async () => {
   });
 
   it("grounds a discussion in the knowledge found", async () => {
-    const navigator = treeNavigator(view, "private", { hierarchy });
-    const provider = new FakeProvider({
-      json: [
-        // A section can only be read once its reference has been explored.
-        { explore: ["SRC"], read: [S["black-moon"]!], enough: false },
-        { explore: [], read: [S["black-moon"]!], enough: true },
-      ],
-    });
-    const knowledge = await gatherKnowledge(
-      { provider },
-      { question: "Black Moon?", scopeId: "REL", navigator, maxRounds: 2 },
-    );
-    expect(knowledge.map((k) => k.id)).toEqual([S["black-moon"]!]);
-    expect(knowledge[0]!.path).toEqual(["Root", "Religion", "Article on Lilith"]);
+    const reader = wikiReader(wiki, "private", hierarchy);
+    const provider = new FakeProvider();
+    const knowledge = [(await reader.read(S["black-moon"]!))!];
     const request: GenerateRequest = discussionRequest(
       { provider },
       { related: [], knowledge, history: [{ role: "user", content: "Black Moon?" }] },
@@ -453,79 +372,5 @@ describe("search in the common hierarchy", async () => {
     expect(request.system).toContain(`<knowledge>\n### Black Moon (section, ${S["black-moon"]})`);
     const empty = discussionRequest({ provider }, { related: [], history: [] });
     expect(empty.system).toContain("(nothing found in the wiki for this message)");
-  });
-});
-
-describe("reasoning of the model", () => {
-  it("sends the reasoning effort of the preset, only to chat requests", async () => {
-    const bodies: Record<string, unknown>[] = [];
-    const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-      return Response.json({
-        choices: [{ message: { content: "Paris" }, finish_reason: "stop" }],
-        data: [{ index: 0, embedding: [1, 0] }],
-      });
-    }) as typeof fetch;
-    const small = createProvider(
-      {
-        kind: "openai",
-        baseUrl: "https://api.mistral.ai/v1",
-        model: "mistral-small-latest",
-        apiKey: "k",
-        reasoningEffort: "none",
-      },
-      { fetch: fetchImpl },
-    );
-    await small.complete({ system: "S", messages: [] });
-    await small.embed!(["text"]);
-    const ministral = createProvider(
-      { kind: "openai", baseUrl: "https://api.mistral.ai/v1", model: "ministral-8b-latest" },
-      { fetch: fetchImpl },
-    );
-    await ministral.complete({ system: "S", messages: [] });
-    expect(bodies.map((b) => b.reasoning_effort)).toEqual(["none", undefined, undefined]);
-  });
-});
-
-describe("long answers, streamed", () => {
-  it("reads a JSON answer streamed in chunks, and reports one cut off", async () => {
-    const { z } = await import("zod");
-    const events = (chunks: unknown[], finish: string): string =>
-      [
-        ...chunks.map((content, i) =>
-          JSON.stringify({
-            choices: [
-              { delta: { content }, finish_reason: i === chunks.length - 1 ? finish : null },
-            ],
-          }),
-        ),
-        "[DONE]",
-      ]
-        .map((d) => `data: ${d}\n\n`)
-        .join("");
-    const bodies: Record<string, unknown>[] = [];
-    const queue = [
-      events([[{ type: "thinking", thinking: [] }], '{"name":', '"Paris"}'], "stop"),
-      events(['{"name":'], "length"),
-    ];
-    const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-      return new Response(queue.shift()!, { headers: { "content-type": "text/event-stream" } });
-    }) as typeof fetch;
-    const provider = createProvider(
-      {
-        kind: "openai",
-        baseUrl: "https://api.mistral.ai/v1",
-        model: "mistral-large-latest",
-        apiKey: "k",
-      },
-      { fetch: fetchImpl },
-    );
-    const schema = z.object({ name: z.string() });
-    const request = { system: "S", messages: [], schema, name: "city", stream: true };
-    expect(await provider.json(request)).toEqual({ name: "Paris" });
-    expect(bodies[0]!.stream).toBe(true);
-    await expect(provider.json(request)).rejects.toMatchObject({ kind: "invalid_output" });
-    expect(bodies).toHaveLength(2);
   });
 });

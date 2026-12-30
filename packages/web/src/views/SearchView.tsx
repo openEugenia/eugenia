@@ -140,7 +140,7 @@ export function SearchView({ q }: { q?: string }) {
     setIndexing({ done: 0, total: pending.length });
     try {
       const result = await indexEmbeddings(semantic, {
-        onProgress: (done, total) => setIndexing({ done, total }),
+        onProgress: setIndexing,
       });
       toast(
         `${plural(result.indexed, "element")} indexed${

@@ -80,8 +80,8 @@ repository ("Contents" write access).
 `eugenia publish` (used by the action):
 
 1. loads the wiki and **refuses** to publish if a public page has a private ancestor, if a public
-   page has an unreadable frontmatter, or if a public description was generated from a private
-   node;
+   page has an unreadable frontmatter or an unknown type, or if a public description was generated
+   from a private node;
 2. builds the public tree: public pages (links to unpublished content turned into text, personal
    files of references removed), attached files, public descriptions (`_summary.public.md` renamed
    `_summary.md`), the indexes of public references (`_index/`), the bibliographic records of

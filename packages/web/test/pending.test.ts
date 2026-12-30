@@ -98,7 +98,7 @@ describe("pending changes", async () => {
     expect(state.changes["wiki/b/photo.png"]!.kind).toBe("copy");
   });
 
-  it("copies the content when the reference of a copy does not exist remotely yet", async () => {
+  it("copies the content when the source of a copy does not exist remotely yet", async () => {
     let state = await stageChanges(
       emptyPending(),
       [{ op: "write", path: "wiki/c/index.md", content: "C" }],

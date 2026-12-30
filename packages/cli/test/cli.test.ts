@@ -11,7 +11,7 @@ import {
   sourceIndexState,
   type SummaryScope,
 } from "@openeugenia/core";
-import type { AIProvider, GenerateRequest, JsonRequest } from "@openeugenia/ai";
+import { AIError, type AIProvider, type GenerateRequest, type JsonRequest } from "@openeugenia/ai";
 import { embedCommand, type EmbedOptions } from "../src/commands/embed.ts";
 import { indexCommand, type IndexOptions } from "../src/commands/index-sources.ts";
 import { summarizeCommand } from "../src/commands/summarize.ts";
@@ -249,7 +249,7 @@ describe("eugenia publish", () => {
     const out = join(await temp("eugenia-out-"), "public");
     const { log, lines } = logger();
     expect(await main(["publish", dir, "--out", out], log)).toBe(1);
-    expect(lines.join("\n")).toContain('private page "Article on Lilith"');
+    expect(lines.join("\n")).toContain("made from “Article on Lilith”, which is private");
     expect(await readdir(out).catch(() => [])).toEqual([]);
   });
 
@@ -417,38 +417,39 @@ describe("eugenia index", () => {
           })),
         } as T;
       }
-      const title = /<title>(.*)<\/title>/.exec(request.messages[0]!.content)?.[1] ?? "?";
+      const { content } = request.messages[0]!;
+      const title = /<title>(.*)<\/title>/.exec(content)?.[1] ?? "?";
+      if (request.name === "knowledge") {
+        // Drawn from the second section shown: "First idea".
+        const sentence = /^### 2\. First idea\n[^\n]*\n(.*)$/m.exec(content)![1]!;
+        return {
+          knowledge: [
+            {
+              section: 2,
+              title: "First fact",
+              statement: `**${title}**: ${sentence}`,
+              question: "Which reference states the first fact?",
+              answer: title,
+            },
+          ],
+        } as T;
+      }
       this.titles.push(title);
       // Drawn from the text of the reference: the index only keeps what the reference says.
       const body = /<source>\n[^\n]*\n(?:[A-Z][a-z]+: [^\n]*\n)*\n([\s\S]*?)\n<\/source>/.exec(
-        request.messages[0]!.content,
+        content,
       )?.[1];
-      const sentence = (body ?? title)
+      const description = (body ?? title)
         .replace(/[>*]/g, "")
         .replace(/\s+/g, " ")
         .trim()
         .split(/(?<=\.)\s/)[0]!;
-      return {
-        name: title,
-        description: sentence,
-        knowledge: [],
-        children: [
-          {
-            name: "First idea",
-            description: sentence,
-            knowledge: [
-              {
-                title: "First fact",
-                statement: `**${title}**: ${sentence}`,
-                question: "Which reference states the first fact?",
-                answer: title,
-              },
-            ],
-            children: [],
-          },
-          { name: "Second idea", description: sentence, knowledge: [], children: [] },
-        ],
-      } as T;
+      const children = ["First idea", "Second idea"].map((idea) => ({
+        title: idea,
+        description,
+        children: [],
+      }));
+      return { value: { title, description, children } } as T;
     }
     async embed(texts: string[]): Promise<number[][]> {
       return texts.map((t) => [t.length, 1, 0]);
@@ -519,6 +520,24 @@ describe("eugenia index", () => {
     await writeFile(source, `${await readFile(source, "utf8")}\nA new paragraph.\n`);
     await run(dir, provider);
     expect(provider.titles.slice(4)).toEqual(["Wikipedia: Lilith"]);
+    expect(await main(["validate", dir], logger().log)).toBe(0);
+  });
+
+  it("keeps an index without the knowledge to extract, if only that request fails", async () => {
+    class Failing extends IndexingProvider {
+      override async json<T>(request: JsonRequest<T>): Promise<T> {
+        if (request.name === "knowledge") throw new AIError("rate_limit", "Too many requests.");
+        return super.json(request);
+      }
+    }
+    const dir = await unindexed();
+    const { log, lines } = logger();
+    const options = { dir, force: false, dryRun: false, localOnlyPrivate: false };
+    const node = "library/wikipedia-lilith";
+    const providerInstance = new Failing();
+    expect(await indexCommand({ ...options, node, providerInstance }, log)).toBe(0);
+    expect(lines.join("\n")).toContain("missing or incomplete: Too many requests.");
+    expect(lines.join("\n")).toContain("(3 nodes, 0 knowledge item(s) to extract)");
     expect(await main(["validate", dir], logger().log)).toBe(0);
   });
 
