@@ -58,6 +58,8 @@ export async function run(
         resolve(result);
       }
     });
+    // A command may end without reading its input: its exit code tells whether it succeeded.
+    child.stdin.on("error", () => undefined);
     child.stdin.end(options.input ?? "");
   });
 }

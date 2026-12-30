@@ -1,7 +1,7 @@
 /**
  * Personal settings, kept in the browser only (§5.9, §7, §11.1). The AI is set up with one key
  * per provider, given once (`keys`); each use — Eugenia's conversations and tasks, the local AI
- * for private content, the indexing of sources, the search by meaning, the transcription of
+ * for private content, the indexing of references, the search by meaning, the transcription of
  * recordings — then takes a model of a provider whose key is given (`models`), or by default the
  * best one available: a Mistral key alone is enough for everything.
  */
@@ -52,7 +52,7 @@ export interface AISettings {
   models: Partial<Record<ModelUse, ModelChoice>>;
   /** Preset of the indexing model (Mistral Small without reasoning by default), or `custom`. */
   indexingPreset?: string;
-  /** Index each new or changed source automatically (default: yes). */
+  /** Index each new or changed reference automatically (default: yes). */
   autoIndex?: boolean;
   /**
    * Re-evaluate the stale sub-wiki descriptions in the background, without asking node by node
@@ -302,7 +302,7 @@ export function hasTranscription(settings: Settings): boolean {
 export const CUSTOM_INDEX_PRESET = "custom";
 
 /**
- * Provider of the indexing of sources: the Mistral model of the chosen preset (or of `preset`,
+ * Provider of the indexing of references: the Mistral model of the chosen preset (or of `preset`,
  * to index with another one), with the Mistral key; with the `custom` preset, the model chosen
  * for the indexing, of any provider whose key is given.
  */

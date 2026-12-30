@@ -1,16 +1,21 @@
 /**
- * Fields of the pages (`index.md`): categories, knowledge items, flashcards and sources. The files
+ * Fields of the pages (`index.md`): categories, knowledge items, flashcards and references. The files
  * follow the classes of `classes.ts`; the app reads them with the names of this module.
  */
 import { Category, Flashcard, Knowledge, Reference, type Citation } from "./classes.ts";
 import { asNumber, asString, asStringArray, parseDocument } from "./frontmatter.ts";
 import { knowledgeStatement, parseFlashcardBody } from "./bodies.ts";
 import { firstParagraph, markdownToText, truncate } from "./text.ts";
-import { type PageType, type SourceKind, type SourceRef, type Visibility } from "./types.ts";
+import {
+  type PageType,
+  type ReferenceKind,
+  type CitedReference,
+  type Visibility,
+} from "./types.ts";
 
 export interface PageFields {
   id: string;
-  /** Any type, as written (`source` for a reference). */
+  /** Any type, as written. */
   type: string;
   title: string;
   visibility?: Visibility;
@@ -18,21 +23,21 @@ export interface PageFields {
   updated?: string;
   tags?: string[];
   order?: number;
-  /** Knowledge: cited sources. */
-  sources?: SourceRef[];
-  /** Knowledge: source or discussion it was extracted from. */
+  /** Knowledge: cited references. */
+  sources?: CitedReference[];
+  /** Knowledge: reference or discussion it was extracted from. */
   extracted_from?: string;
-  /** Source: kind (book, article, website…). */
-  kind?: SourceKind;
-  /** Source: authors. */
+  /** Reference: kind (book, article, website…). */
+  kind?: ReferenceKind;
+  /** Reference: authors. */
   authors?: string[];
-  /** Source: URL. */
+  /** Reference: URL. */
   url?: string;
-  /** Source: publication date or year (free text). */
+  /** Reference: publication date or year (free text). */
   published?: string;
-  /** Source: attached personal file (PDF…), in the page folder, never published. */
+  /** Reference: attached personal file (PDF…), in the page folder, never published. */
   file?: string;
-  /** Source: wiki category it is filed in (identifier), in the common hierarchy. */
+  /** Reference: wiki category it is filed in (identifier), in the common hierarchy. */
   category?: string;
 }
 
@@ -47,7 +52,7 @@ export const PAGE_CLASSES = {
   category: Category,
   knowledge: Knowledge,
   flashcard: Flashcard,
-  source: Reference,
+  reference: Reference,
 } as const satisfies Record<PageType, unknown>;
 
 export function parseVisibility(value: unknown): Visibility | undefined {
@@ -56,13 +61,13 @@ export function parseVisibility(value: unknown): Visibility | undefined {
 
 const KINDS = Reference.schema.shape.kind.unwrap();
 
-function readCitations(value: unknown): SourceRef[] {
+function readCitations(value: unknown): CitedReference[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((item): SourceRef[] => {
+  return value.flatMap((item): CitedReference[] => {
     if (typeof item === "string") return [{ ref: item }];
     if (!item || typeof item !== "object") return [];
     const o = item as Record<string, unknown>;
-    const source: SourceRef = {};
+    const source: CitedReference = {};
     const ref = asString(o.reference)?.trim();
     const locator = asString(o.locator)?.trim();
     const description = asString(o.description);
@@ -84,7 +89,7 @@ export function readFields(data: Readonly<Record<string, unknown>>): PageFields 
   const sources = readCitations(data.references);
   const fields: Partial<PageFields> & Pick<PageFields, "id" | "type" | "title"> = {
     id: asString(data.id)?.trim() ?? "",
-    type: type === Reference.type ? "source" : type,
+    type,
     title: asString(data.title)?.trim() ?? "",
   };
   const optional: { [K in keyof PageFields]?: PageFields[K] | undefined } = {
@@ -119,13 +124,14 @@ export function attributesOf(fields: {
   return Object.fromEntries(
     Object.entries(fields).map(([key, value]) => {
       const isEmpty = value === null || value === "" || (Array.isArray(value) && !value.length);
-      const written = key === "sources" && value ? (value as SourceRef[]).map(citationOf) : value;
+      const written =
+        key === "sources" && value ? (value as CitedReference[]).map(citationOf) : value;
       return [names[key as keyof PageFields] ?? key, isEmpty ? undefined : written];
     }),
   );
 }
 
-function citationOf({ ref, locator, description, url }: SourceRef): Citation {
+function citationOf({ ref, locator, description, url }: CitedReference): Citation {
   if (ref && !locator && !description && !url) return ref;
   return {
     ...(ref ? { reference: ref } : {}),
@@ -140,8 +146,8 @@ export function parsePage(text: string): PageDocument {
   return { fields: readFields(data), body, ...(error ? { error } : {}) };
 }
 
-/** Label of a free reference (without a library source). */
-export function sourceRefLabel(s: SourceRef): string {
+/** Label of what a knowledge item cites outside the library. */
+export function citedReferenceLabel(s: CitedReference): string {
   return s.description || s.url || s.ref || "";
 }
 

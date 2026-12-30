@@ -1,7 +1,7 @@
 /**
- * Conversations with Eugenia (§8.4, §5.6), wherever they are held (their view, the discussion
- * mode of the graph): her answer to a message — from the wiki only: what it says about the
- * message, then her answer, streamed —, and the messages saved, each in the one it answers. The
+ * Conversations with Eugenia (§8.4, §5.6), wherever they are held (their view, the graph): her
+ * answer to a message — from the wiki only: what it says about the message, then her answer,
+ * streamed —, and the messages saved, each in the one it answers. The
  * files wait to be saved: the discussions are saved together, every minute (see
  * `useDiscussionAutosave`), and when the user finishes.
  */
@@ -9,9 +9,10 @@ import { useEffect } from "react";
 import {
   dirname,
   isUnder,
-  librarySources,
+  libraryReferences,
   newDiscussionDocument,
   newDiscussionPath,
+  pageById,
   parsePage,
   saveDiscussion,
   type DiscussionDocument,
@@ -27,9 +28,10 @@ import {
 } from "@openeugenia/ai";
 import { taskContext } from "./ai.ts";
 import { pathTitles, portableLinks, relatedPages } from "./discussions.ts";
-import { hierarchyNavigator, semanticCandidates } from "./retrieval.ts";
+import { chosenSearch, hierarchyNavigator, inBranch } from "./retrieval.ts";
 import { uncommittedPaths } from "./pending.ts";
 import type { Derived } from "./workspace.ts";
+import { useReading } from "../store/reading.ts";
 import { errorMessage, toast } from "../store/ui.ts";
 import { useWiki } from "../store/wiki.ts";
 
@@ -42,48 +44,87 @@ export interface Reply {
   basedOn: string[];
 }
 
+/** What a conversation is about: a page, or a section of the index of a reference. */
+interface Subject {
+  id: string;
+  /** The page, or the reference of the section. */
+  page: WikiNode;
+  title: string;
+  type: string;
+  /** Titles of what contains it. */
+  path: string[];
+  content: string;
+}
+
+async function subjectOf(derived: Derived, id: string | undefined): Promise<Subject | undefined> {
+  const { tree } = derived;
+  const { workspace } = useWiki.getState();
+  if (!id || !workspace) return undefined;
+  const page = tree.nodes.get(id);
+  if (page)
+    return {
+      id,
+      page,
+      title: page.title,
+      type: page.type,
+      path: pathTitles(tree, page),
+      content: page.virtual ? "" : parsePage(await workspace.readText(page.indexPath)).body,
+    };
+  const source = pageById(tree, id);
+  const navigator = hierarchyNavigator(derived, true);
+  const section = source && (await navigator.resolve(id));
+  if (!section) return undefined;
+  const { title, type, path = [] } = section;
+  return { id, page: source, title, type, path, content: await navigator.content(id) };
+}
+
+/**
+ * Where Eugenia searches by default: in what the conversation is about, and what it contains. (A
+ * flashcard is read with its knowledge item.)
+ */
+function scopeOf({ tree }: Derived, subject: Subject | undefined): string {
+  if (!subject || useReading.getState().everything) return tree.rootId;
+  if (subject.page.type === "flashcard") return subject.page.parentId ?? tree.rootId;
+  return subject.id;
+}
+
 /**
  * Eugenia answers the last message of `history` (the branch of the conversation down to it):
- * from the wiki only — what it says about the message (the elements closest in meaning, then a
- * short descent into the tree) —, the page the conversation is about in front of her. Her answer
- * comes as it is written (`onText`).
+ * from the wiki only — what it says about the message, in the element the conversation is about
+ * unless the user chose the whole wiki —, that element in front of her. Her answer comes as it is
+ * written (`onText`).
  */
 export async function answer(input: {
   derived: Derived;
-  node: WikiNode | undefined;
-  kind: DiscussionKind;
+  /** The conversation: she does not search in it, she reads it anyway. */
+  discussion: Pick<DiscussionDocument["fields"], "id" | "about" | "kind">;
   history: readonly DiscussionMessage[];
   signal: AbortSignal;
   onSearching?(searching: boolean): void;
   onText?(text: string): void;
 }): Promise<Reply> {
-  const { derived, node, kind, history, signal } = input;
+  const { derived, discussion, history, signal } = input;
+  const { about, kind = "discussion" } = discussion;
   const text = history.at(-1)?.content ?? "";
   // A discussion is personal and private: its content always counts as private.
   const context = await taskContext(true, signal);
-  const workspace = useWiki.getState().workspace;
-  const body =
-    node && !node.virtual && workspace
-      ? parsePage(await workspace.readText(node.indexPath)).body
-      : "";
-  const question = node ? `${text}\n\n(Discussion about "${node.title}")` : text;
+  const subject = await subjectOf(derived, about);
+  const question = subject ? `${text}\n\n(Discussion about "${subject.title}")` : text;
+  const scopeId = scopeOf(derived, subject);
+  const mayRead = (page: WikiNode): boolean => inBranch(derived, scopeId, page.id);
   let knowledge: KnowledgeExcerpt[] = [];
   input.onSearching?.(true);
   try {
-    const candidates = await semanticCandidates(derived, true, question, derived.tree.rootId, {
-      limit: 8,
-      signal,
-    }).catch((error: unknown) => {
-      if (isAbortError(error)) throw error;
-      return [];
-    });
+    const options = { limit: 8, maxRounds: 2, signal };
+    const searched = subject ? `${text}\n\n${subject.title}` : text;
+    const found = await chosenSearch(derived, true, searched, scopeId, options);
     knowledge = await gatherKnowledge(context, {
       question,
-      scopeId: derived.tree.rootId,
+      scopeId,
       navigator: hierarchyNavigator(derived, true),
-      candidates: candidates.filter((c) => c.id !== node?.id),
+      candidates: found.candidates.filter((c) => c.id !== subject?.id && c.id !== discussion.id),
       autoRead: 4,
-      maxRounds: 2,
+      maxRounds: found.maxRounds,
     });
   } catch (error) {
     if (isAbortError(error)) throw error;
@@ -91,7 +132,8 @@ export async function answer(input: {
   } finally {
     input.onSearching?.(false);
   }
-  const sources = librarySources(derived.tree)
+  const sources = libraryReferences(derived.tree)
+    .filter(mayRead)
     .slice(0, 60)
     .map((n) =>
       n.description
@@ -101,18 +143,8 @@ export async function answer(input: {
   let reply = "";
   for await (const chunk of streamDiscussion(context, {
     kind,
-    ...(node
-      ? {
-          page: {
-            id: node.id,
-            title: node.title,
-            type: node.type,
-            path: pathTitles(derived.tree, node),
-            content: body,
-          },
-        }
-      : {}),
-    related: relatedPages(derived.tree, node, text),
+    ...(subject ? { page: subject } : {}),
+    related: relatedPages(derived.tree, subject?.page, text, mayRead),
     sources,
     knowledge,
     history: history.map((m) => ({ role: m.role, content: m.content })),

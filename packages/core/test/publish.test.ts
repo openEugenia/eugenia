@@ -135,7 +135,7 @@ describe("publication", async () => {
     expect(paths.filter((p) => p.endsWith("_embedding.json"))).toEqual([]);
   });
 
-  it("only publishes public nodes and source records, without quizzes or personal files", () => {
+  it("only publishes public nodes and reference records, without quizzes or personal files", () => {
     expect(publication.ok).toBe(true);
     expect(paths).toEqual([
       ".notes/config.yml",
@@ -162,12 +162,12 @@ describe("publication", async () => {
     });
   });
 
-  it("publishes only the bibliographic record of a private source", () => {
+  it("publishes only the bibliographic record of a private reference", () => {
     const record = content(publication.files, "library/article/index.md")!;
     const doc = parsePage(record);
     expect(doc.fields).toEqual({
       id: "PRIV",
-      type: "source",
+      type: "reference",
       kind: "article",
       title: "Private article",
       visibility: "private",
@@ -189,7 +189,7 @@ describe("publication", async () => {
     expect(Object.keys(summary.sources).sort()).toEqual(["R", "S"]);
   });
 
-  it("turns links to unpublished content into text, but keeps links to source records", () => {
+  it("turns links to unpublished content into text, but keeps links to reference records", () => {
     expect(parsePage(content(publication.files, "wiki/index.md")!).body).toBe(
       "See [Science](science/index.md) and Secret.",
     );
@@ -208,7 +208,7 @@ describe("publication", async () => {
     );
   });
 
-  it("keeps citations of private sources, drops unknown ones and personal files", () => {
+  it("keeps citations of private references, drops unknown ones and personal files", () => {
     const fact = parsePage(content(publication.files, "wiki/science/fact/index.md")!);
     expect(fact.fields.sources).toEqual([
       { ref: "PUB", locator: "p. 3" },
@@ -252,13 +252,13 @@ describe("publication", async () => {
     });
     expect(visited.tree.nodes.get("PRIV")).toMatchObject({
       isPublic: false,
-      sourceKind: "article",
+      referenceKind: "article",
     });
     expect([...visited.discussions.values()].map((d) => d.id)).toEqual(["D2"]);
     expect(JSON.stringify(texts)).not.toMatch(/Confidential|reading notes|including the secret/);
   });
 
-  it("does not publish what an unreadable private source says", async () => {
+  it("does not publish what an unreadable private reference says", async () => {
     const bad = await memoryWiki({
       ...files,
       "library/article/index.md": "---\ntitle: [oops\n---\nNotes",

@@ -82,7 +82,7 @@ describe("visibility", async () => {
     expect(publicIds(k).sort()).toEqual(["A", "B", "F", "K", "R"]);
   });
 
-  it("makes a source public without touching the library root", async () => {
+  it("makes a reference public without touching the library root", async () => {
     const files = {
       ...FILES,
       "library/book/index.md": page({ id: "L", type: "reference", title: "Book" }),

@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import type {
   DiscussionKind,
-  SourceKind,
+  ReferenceKind,
   SummaryStatus,
   Visibility,
   WikiNode,
@@ -76,7 +76,7 @@ export function InfoBox({
   );
 }
 
-export const SOURCE_KIND_LABELS: Record<SourceKind, string> = {
+export const REFERENCE_KIND_LABELS: Record<ReferenceKind, string> = {
   book: "Book",
   article: "Article",
   website: "Website",
@@ -86,7 +86,7 @@ export const SOURCE_KIND_LABELS: Record<SourceKind, string> = {
   other: "Other",
 };
 
-export function SourceKindIcon({ kind }: { kind: SourceKind | undefined }) {
+export function ReferenceKindIcon({ kind }: { kind: ReferenceKind | undefined }) {
   switch (kind) {
     case "book":
       return <Book aria-hidden="true" />;
@@ -112,8 +112,8 @@ export function TypeIcon({ node }: { node: WikiNode; tree?: WikiTree }) {
       return <Lightbulb aria-hidden="true" />;
     case "flashcard":
       return <Layers aria-hidden="true" />;
-    case "source":
-      return <SourceKindIcon kind={node.sourceKind} />;
+    case "reference":
+      return <ReferenceKindIcon kind={node.referenceKind} />;
     default:
       return node.space === "library" ? (
         <Library aria-hidden="true" />
@@ -129,8 +129,10 @@ export function typeLabel(node: WikiNode): string {
       return "Atomic knowledge";
     case "flashcard":
       return "Flashcard";
-    case "source":
-      return node.sourceKind ? `Source · ${SOURCE_KIND_LABELS[node.sourceKind]}` : "Source";
+    case "reference":
+      return node.referenceKind
+        ? `Reference · ${REFERENCE_KIND_LABELS[node.referenceKind]}`
+        : "Reference";
     default:
       return node.space === "library" ? "Library" : "Category";
   }
@@ -151,15 +153,15 @@ export function DiscussionKindIcon({ kind }: { kind: DiscussionKind }) {
   }
 }
 
-/** Knowledge without a source: to be backed by a library source. */
+/** Knowledge without a reference: to be backed by a library reference. */
 export function UnsourcedBadge({ compact = false }: { compact?: boolean }) {
   return (
     <span
       className={compact ? "unsourced unsourced--compact" : "oe-badge oe-badge--warning unsourced"}
-      title="No source backs this knowledge item"
+      title="No reference backs this knowledge item"
     >
       <AlertTriangle aria-hidden="true" />
-      <span className={compact ? "sr-only" : ""}>Needs a source</span>
+      <span className={compact ? "sr-only" : ""}>Needs a reference</span>
     </span>
   );
 }
@@ -207,7 +209,7 @@ export function SummaryStatusBadge({ state }: { state: SummaryStatus | undefined
   }
 }
 
-/** Link to a page; the library root opens the list of sources. */
+/** Link to a page; the library root opens the list of references. */
 export function nodeHref(tree: WikiTree, node: Pick<WikiNode, "id">): string {
   return node.id === tree.libraryId
     ? href({ name: "library" })
@@ -224,10 +226,10 @@ export function Breadcrumb({
   node?: WikiNode;
   /** Extra steps, first (e.g. "Discussions"). */
   trail?: { label: string; href: string }[];
-  /** Extra steps, last (e.g. the sections of the index of a source). */
+  /** Extra steps, last (e.g. the sections of the index of a reference). */
   tail?: { label: string; href: string }[];
 }) {
-  // Common hierarchy: a source is shown in the category it is filed in.
+  // Common hierarchy: a reference is shown in the category it is filed in.
   const chain = node ? hierarchyAncestors(tree, node) : [];
   const steps = [
     ...(trail ?? []),
@@ -274,14 +276,14 @@ export function EmptyState({
 }
 
 /**
- * Private source shown in the public part of a wiki: only its bibliographic record (title,
+ * Private reference shown in the public part of a wiki: only its bibliographic record (title,
  * kind, authors, date, URL) is published, so that public knowledge can still cite it.
  */
 export function RecordBadge({ compact = false }: { compact?: boolean }) {
   return (
     <span
       className={compact ? "visibility" : "oe-badge"}
-      title="Private source: only its bibliographic record is published"
+      title="Private reference: only its bibliographic record is published"
     >
       <Lock aria-hidden="true" />
       <span className={compact ? "sr-only" : ""}>Record only</span>

@@ -1,6 +1,6 @@
 /** Application: choice of the view according to the open repository and the route. */
 import { Suspense, useEffect } from "react";
-import { reminders } from "@openeugenia/core";
+import { pageById, reminders } from "@openeugenia/core";
 import { AppShell } from "./components/AppShell.tsx";
 import { ErrorBox, Loading } from "./components/common.tsx";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
@@ -73,8 +73,7 @@ export function App() {
   }, [workspace?.key, derived !== null]);
 
   useEffect(() => {
-    const node =
-      derived && routeNodeId(route) ? derived.tree.nodes.get(routeNodeId(route)!) : undefined;
+    const node = derived ? pageById(derived.tree, routeNodeId(route)) : undefined;
     document.title = derived
       ? `${node ? `${node.title} — ` : ""}${derived.config.title} · Eugenia`
       : "Eugenia";
@@ -153,8 +152,9 @@ export function App() {
       </AppShell>
     );
   } else {
+    const current = pageById(derived.tree, routeNodeId(route));
     content = (
-      <AppShell {...(routeNodeId(route) ? { currentId: routeNodeId(route)! } : {})}>
+      <AppShell {...(current ? { currentId: current.id } : {})}>
         <ErrorBoundary resetKey={location.search}>
           <Suspense fallback={<Loading />}>
             <WikiRoute route={route} />

@@ -1,7 +1,7 @@
 /**
- * Indexes of sources (§8.6) in the app: their indexing in the background (see `tasks.ts`), the
+ * Indexes of references (§8.6) in the app: their indexing in the background (see `tasks.ts`), the
  * reading of an index, and the knowledge it proposes, which the user adds to the wiki when they
- * wish — in one click, without review, filed in the category of the source or below it.
+ * wish — in one click, without review, filed in the category of the reference or below it.
  */
 import { useMemo } from "react";
 import {
@@ -28,7 +28,7 @@ import { hasAI, hasIndexing, indexingConfig } from "./settings.ts";
 import { cancelTasks, exclusive, queueTasks } from "./tasks.ts";
 
 /**
- * Queues the indexing of sources, in the background; `preset` chooses another model than that
+ * Queues the indexing of references, in the background; `preset` chooses another model than that
  * of the settings.
  */
 export function queueIndexing(sourceIds: readonly string[], preset?: string): void {
@@ -36,7 +36,7 @@ export function queueIndexing(sourceIds: readonly string[], preset?: string): vo
   queueTasks(
     sourceIds.flatMap((id) => {
       const node = tree?.nodes.get(id);
-      return node?.type === "source"
+      return node?.type === "reference"
         ? [
             {
               key: id,
@@ -51,18 +51,18 @@ export function queueIndexing(sourceIds: readonly string[], preset?: string): vo
   );
 }
 
-/** Indexes one source, in the background. */
+/** Indexes one reference, in the background. */
 export function indexSourceNode(sourceId: string, preset?: string): void {
   queueIndexing([sourceId], preset);
 }
 
-/** Stops the indexing of a source, or of all of them. */
+/** Stops the indexing of a reference, or of all of them. */
 export function cancelIndexing(sourceId?: string): void {
   cancelTasks(sourceId ? { key: sourceId } : { kind: "index" });
 }
 
 /**
- * Indexes new or changed sources, if automatic indexing is on and possible: a private source
+ * Indexes new or changed references, if automatic indexing is on and possible: a private reference
  * is left aside when private content is kept for a local AI and the indexing model is remote.
  */
 export async function autoIndex(sourceIds: readonly string[]): Promise<void> {
@@ -76,7 +76,7 @@ export async function autoIndex(sourceIds: readonly string[]): Promise<void> {
   const todo: string[] = [];
   for (const id of sourceIds) {
     const node = derived.tree.nodes.get(id);
-    if (!node || node.type !== "source" || node.virtual) continue;
+    if (!node || node.type !== "reference" || node.virtual) continue;
     if (!node.isPublic && remote && settings.ai.localOnlyForPrivate === true) continue;
     // Only a new or changed text is indexed again.
     const state = await sourceIndexState(workspace, node).catch(() => null);
@@ -103,8 +103,8 @@ async function categorizationContext(involvesPrivate: boolean): Promise<TaskCont
 }
 
 /**
- * Where knowledge proposed by a source goes: in the category of the source or below it, filed
- * by Eugenia; otherwise in the category of the source itself.
+ * Where knowledge proposed by a reference goes: in the category of the reference or below it, filed
+ * by Eugenia; otherwise in the category of the reference itself.
  */
 async function filingPlan(
   source: WikiNode,
@@ -113,7 +113,7 @@ async function filingPlan(
 ): Promise<ExtractionPlan> {
   const workspace = useWiki.getState().workspace!;
   const tree = workspace.tree;
-  // Sent: the knowledge of the source and the categories of its branch.
+  // Sent: the knowledge of the reference and the categories of its branch.
   const branch = source.filedIn ?? tree.rootId;
   const involvesPrivate =
     !source.isPublic ||
@@ -130,9 +130,9 @@ async function filingPlan(
 }
 
 /**
- * Adds to the wiki, without review, the knowledge proposed by the index of a source: that of a
+ * Adds to the wiki, without review, the knowledge proposed by the index of a reference: that of a
  * node and of the nodes below it, or only the item titled `title`. It is filed in the category
- * of the source or below it, then committed. Returns the number of knowledge items added
+ * of the reference or below it, then committed. Returns the number of knowledge items added
  * (those already in the wiki are left out).
  */
 export async function addProposedKnowledge(
@@ -168,7 +168,7 @@ export async function addProposedKnowledge(
   });
 }
 
-/** Index of a source, or `null` without index. */
+/** Index of a reference, or `null` without index. */
 export function useSourceIndex(node: WikiNode | undefined): {
   index: SourceIndexDocument | null;
   error?: string;

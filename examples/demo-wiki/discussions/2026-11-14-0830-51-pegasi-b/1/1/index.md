@@ -13,7 +13,7 @@ Here is what I would keep from your note, as atomic knowledge:
 2. Michel Mayor and Didier Queloz received the **Nobel Prize in Physics** (2019) for this discovery.
 
 For the second one, a clarification: the 2019 Nobel Prize was shared with James Peebles, for
-other work. You can extract this knowledge right away; it will be marked "needs a source" until
-a source backs it. To source it, the announcement of the discovery in *Nature* (1995) or the
+other work. You can extract this knowledge right away; it will be marked "needs a reference" until
+a reference backs it. For that, the announcement of the discovery in *Nature* (1995) or the
 Nobel committee's press release (2019) would make good entries for your library. Can you find
 the podcast again?

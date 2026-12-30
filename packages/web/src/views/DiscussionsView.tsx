@@ -136,7 +136,7 @@ export function DiscussionsView({
             <span>
               <strong>Quick note</strong>
               <span className="muted small">
-                An idea, a fact you heard: Eugenia draws knowledge from it and suggests sources.
+                An idea, a fact you heard: Eugenia draws knowledge from it and suggests references.
               </span>
             </span>
           </a>

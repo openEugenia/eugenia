@@ -1,12 +1,12 @@
 /**
  * Questions about the tree (§8.5). The tree is the common hierarchy of the wiki: categories,
- * knowledge items, the library sources filed in them (and the sections of their index), the
+ * knowledge items, the library references filed in them (and the sections of their index), the
  * discussions placed in them. Two searches feed Eugenia:
  *
  * - **tree search**: she reads the descriptions of the scope, picks the relevant branches and
- *   goes down to the contents (a source goes down into the sections of its index);
- * - **exhaustive search**: the elements closest in meaning to the question (embeddings), found
- *   by the application, are shown to her from the start.
+ *   goes down to the contents (a reference goes down into the sections of its index);
+ * - **exhaustive search**: the elements that share the words of the question, and those closest to
+ *   its meaning (embeddings), found by the application, are shown to her from the start.
  *
  * She then answers from what she read only, citing it.
  */
@@ -24,13 +24,15 @@ export const ExplorationSchema = z.object({
 export interface TreeEntry {
   id: string;
   title: string;
-  /** category, knowledge, flashcard, source, section (of a source index), discussion… */
+  /** category, knowledge, flashcard, reference, section (of a reference index), discussion… */
   type: string;
   description?: string;
   hasChildren: boolean;
-  /** Titles of the enclosing elements, from the root (shown for elements found by meaning). */
+  /** Titles of the enclosing elements, from the root. */
   path?: string[];
-  /** Closeness in meaning to the question, for an element found by the exhaustive search. */
+  /** Found by the exhaustive search. */
+  found?: true;
+  /** Closeness in meaning to the question, if it was found that way. */
   score?: number;
 }
 
@@ -38,16 +40,16 @@ export interface TreeEntry {
 export interface TreeNavigator {
   /** Page of the tree (synchronous). */
   entry(id: string): TreeEntry | undefined;
-  /** Any element (page, section of a source index, discussion), with its path. */
+  /** Any element (page, section of a reference index, discussion), with its path. */
   resolve(id: string): Promise<TreeEntry | undefined>;
   children(id: string): Promise<TreeEntry[]>;
   content(id: string): Promise<string>;
 }
 
-/** Element found by meaning (exhaustive search). */
+/** Element found by the exhaustive search: by its words, or by its meaning (`score`). */
 export interface Candidate {
   id: string;
-  score: number;
+  score?: number;
 }
 
 export type AskEvent =
@@ -61,10 +63,11 @@ export interface AskInput {
   question: string;
   scopeId: string;
   navigator: TreeNavigator;
-  /** Elements closest in meaning to the question, best first, already limited to the scope. */
+  /** Elements closest to the question, best first, already limited to the scope. */
   candidates?: readonly Candidate[];
   /** Number of candidates read right away, before the first exploration round. */
   autoRead?: number;
+  /** Rounds of the tree search; `0`: only what the exhaustive search found. */
   maxRounds?: number;
 }
 
@@ -95,6 +98,7 @@ function entryLine(e: TreeEntry, expanded: ReadonlySet<string>): string {
   const parts = [e.id, e.title, e.type, children];
   if (e.path?.length) parts.push(`in: ${e.path.join(" › ")}`);
   if (e.score !== undefined) parts.push(`found by meaning (${Math.round(e.score * 100)}%)`);
+  else if (e.found) parts.push("found by its words");
   const description = e.description ? excerpt(e.description, 300).replace(/\n+/g, " ") : "";
   if (description) parts.push(description);
   return `- ${parts.join(" | ")}`;
@@ -144,7 +148,7 @@ async function showChildren(
 ): Promise<void> {
   const parent = exploration.visible.get(id);
   for (const entry of await navigator.children(id)) {
-    if (exploration.visible.get(entry.id)?.score !== undefined) continue;
+    if (exploration.visible.get(entry.id)?.found) continue;
     const path = entry.path ?? (parent ? [...(parent.path ?? []), parent.title] : undefined);
     exploration.visible.set(entry.id, path ? { ...entry, path } : entry);
   }
@@ -160,12 +164,13 @@ async function* explore(
   const scope = (await navigator.resolve(input.scopeId)) ?? navigator.entry(input.scopeId);
   if (scope) exploration.visible.set(scope.id, scope);
   await showChildren(navigator, exploration, input.scopeId);
-  // Exhaustive search: the elements closest in meaning are visible from the start.
+  // Exhaustive search: the closest elements are visible from the start.
   const found: string[] = [];
   for (const candidate of input.candidates ?? []) {
     const entry = await navigator.resolve(candidate.id);
     if (!entry) continue;
-    exploration.visible.set(entry.id, { ...entry, score: candidate.score });
+    const { score } = candidate;
+    exploration.visible.set(entry.id, { ...entry, found: true, ...(score ? { score } : {}) });
     found.push(entry.id);
   }
   if (found.length > 0) yield { type: "found", ids: found };

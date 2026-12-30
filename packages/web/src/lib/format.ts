@@ -51,7 +51,7 @@ export function formatInteger(value: number): string {
   return integer.format(value);
 }
 
-/** `1 source`, `0 sources`, `2 sources`; irregular plurals are given explicitly. */
+/** `1 reference`, `0 references`, `2 references`; irregular plurals are given explicitly. */
 export function plural(count: number, singular: string, pluralForm = `${singular}s`): string {
   return `${formatInteger(count)} ${count === 1 ? singular : pluralForm}`;
 }

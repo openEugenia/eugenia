@@ -60,7 +60,7 @@ export interface IndexModelPreset {
 }
 
 /**
- * Models offered to index the sources (§8.6), from the slowest to the fastest. A model that
+ * Models offered to index the references (§8.6), from the slowest to the fastest. A model that
  * reasons thinks before writing the tree. Lengths and timings measured on a 30 KB text (2026-11).
  */
 export const INDEX_MODEL_PRESETS: readonly IndexModelPreset[] = [
@@ -103,7 +103,7 @@ export const INDEX_MODEL_PRESETS: readonly IndexModelPreset[] = [
 /** Default indexing preset. */
 export const DEFAULT_INDEX_PRESET = "small";
 
-/** Default model for indexing sources (the model of the default preset). */
+/** Default model for indexing references (the model of the default preset). */
 export const DEFAULT_INDEX_MODEL = "mistral-small-latest";
 
 export function indexPreset(id: string | undefined): IndexModelPreset | undefined {

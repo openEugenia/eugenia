@@ -118,7 +118,7 @@ describe("eugenia migrate", () => {
     const { log, lines } = logger();
     expect(await main(["validate", dir], log)).toBe(0);
     expect(lines).toEqual([
-      "6 knowledge item(s), 1 of which need a source, 7 flashcard(s), 6 category(ies), 4 source(s), 4 discussion(s); 16 public page(s).",
+      "6 knowledge item(s), 1 of which need a reference, 7 flashcard(s), 6 category(ies), 4 reference(s), 4 discussion(s); 16 public page(s).",
       "No problem found.",
     ]);
     // It is the demo wiki, which was converted the same way.
@@ -150,7 +150,7 @@ describe("eugenia migrate", () => {
       const states = [...(await summaryStates(wiki, scope)).values()];
       expect(states.filter((s) => s === "stale" || s === "missing")).toEqual([]);
     }
-    const sources = [...wiki.tree.nodes.values()].filter((n) => n.type === "source");
+    const sources = [...wiki.tree.nodes.values()].filter((n) => n.type === "reference");
     for (const source of sources)
       expect((await sourceIndexState(wiki, source)).status).toBe("current");
   });
@@ -161,7 +161,7 @@ describe("eugenia validate", () => {
     const { log, lines } = logger();
     expect(await main(["validate", DEMO], log)).toBe(0);
     expect(lines.join("\n")).toContain(
-      "6 knowledge item(s), 1 of which need a source, 7 flashcard(s), 6 category(ies), 4 source(s), 4 discussion(s); 16 public page(s).",
+      "6 knowledge item(s), 1 of which need a reference, 7 flashcard(s), 6 category(ies), 4 reference(s), 4 discussion(s); 16 public page(s).",
     );
     expect(lines.join("\n")).toContain("No problem found.");
   });
@@ -190,7 +190,7 @@ describe("eugenia publish", () => {
     const out = join(await temp("eugenia-out-"), "public");
     const { log, lines } = logger();
     expect(await main(["publish", DEMO, "--out", out], log)).toBe(0);
-    expect(lines.join("\n")).toContain("1 private source(s) as bibliographic records only");
+    expect(lines.join("\n")).toContain("1 private reference(s) as bibliographic records only");
     const files = await listFiles(out);
     expect(files).toContain("wiki/religion-and-beliefs/lilith/index.md");
     expect(files).toContain(".notes/index.json");
@@ -356,7 +356,7 @@ describe("eugenia embed", () => {
     const dir = await demoCopy();
     const provider = new EmbeddingProvider();
     expect(await run(dir, provider)).toBe(0);
-    // Categories, knowledge and sources; not flashcards (they repeat their knowledge item).
+    // Categories, knowledge and references; not flashcards (they repeat their knowledge item).
     const { tree } = await loadDiskWiki(dir);
     const pages = [...tree.nodes.values()].filter((n) => !n.virtual && n.type !== "flashcard");
     expect(pages.filter((n) => !n.embedding)).toEqual([]);
@@ -401,7 +401,7 @@ describe("eugenia embed", () => {
 });
 
 describe("eugenia index", () => {
-  /** Describes each source as a two-section tree, named after the title of the request. */
+  /** Describes each reference as a two-section tree, named after the title of the request. */
   class IndexingProvider extends ScriptedProvider {
     readonly titles: string[] = [];
     override async json<T>(request: JsonRequest<T>): Promise<T> {
@@ -419,7 +419,7 @@ describe("eugenia index", () => {
       }
       const title = /<title>(.*)<\/title>/.exec(request.messages[0]!.content)?.[1] ?? "?";
       this.titles.push(title);
-      // Drawn from the text of the source: the index only keeps what the source says.
+      // Drawn from the text of the reference: the index only keeps what the reference says.
       const body = /<source>\n[^\n]*\n(?:[A-Z][a-z]+: [^\n]*\n)*\n([\s\S]*?)\n<\/source>/.exec(
         request.messages[0]!.content,
       )?.[1];
@@ -440,7 +440,7 @@ describe("eugenia index", () => {
               {
                 title: "First fact",
                 statement: `**${title}**: ${sentence}`,
-                question: "Which source states the first fact?",
+                question: "Which reference states the first fact?",
                 answer: title,
               },
             ],
@@ -475,7 +475,7 @@ describe("eugenia index", () => {
       logger().log,
     );
 
-  it("indexes each source once, then only the changed ones", async () => {
+  it("indexes each reference once, then only the changed ones", async () => {
     // The indexes of the demo wiki are current.
     const demo = new IndexingProvider();
     expect(await run(await demoCopy(), demo)).toBe(0);
@@ -506,7 +506,7 @@ describe("eugenia index", () => {
     expect(tree!.root.children[0]!.knowledge[0]!.statement).toBe(
       "**Wikipedia: Lilith**: Article of the collaborative encyclopedia on the figure of Lilith, from Mesopotamian mythology to medieval Jewish traditions.",
     );
-    // The model receives the record and the content of the source.
+    // The model receives the record and the content of the reference.
     const request = provider.requests.find((r) =>
       r.messages[0]!.content.includes("Wikipedia: Lilith"),
     )!;
@@ -522,7 +522,7 @@ describe("eugenia index", () => {
     expect(await main(["validate", dir], logger().log)).toBe(0);
   });
 
-  it("indexes the sources filed in a category, and keeps private ones local", async () => {
+  it("indexes the references filed in a category, and keeps private ones local", async () => {
     const dir = await unindexed();
     const provider = new IndexingProvider();
     await run(dir, provider, { node: "wiki/religion-and-beliefs" });
@@ -568,7 +568,7 @@ describe("eugenia index", () => {
     expect(again.lines.join("\n")).toContain("2 index(es) written, 0 knowledge item(s) added.");
   });
 
-  it("embeds the sections of the indexes and publishes the indexes of public sources only", async () => {
+  it("embeds the sections of the indexes and publishes the indexes of public references only", async () => {
     const dir = await unindexed();
     const provider = new IndexingProvider();
     await run(dir, provider);
@@ -595,7 +595,7 @@ describe("eugenia index", () => {
     expect(published).toContain("library/wikipedia-lilith/_index/first-idea/index.md");
     expect(published).not.toContain("library/article-on-lilith/_index/index.md");
     expect(published.filter((p) => /_embedding|_knowledge/.test(p))).toEqual([]);
-    // A public source is published with its category only if the category is public.
+    // A public reference is published with its category only if the category is public.
     const descartes = await readFile(join(out, "library/discourse-on-the-method/index.md"), "utf8");
     expect(descartes).not.toContain("category:");
     const lilith = await readFile(join(out, "library/wikipedia-lilith/index.md"), "utf8");

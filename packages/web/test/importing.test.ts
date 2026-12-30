@@ -12,7 +12,7 @@ describe("files added to the library", () => {
     expect(importKind({ name: "photo.jpg", type: "image/jpeg" })).toBeNull();
   });
 
-  it("titles a source after its file name", () => {
+  it("titles a reference after its file name", () => {
     expect(titleFromFileName("Interview_with_Ada.m4a")).toBe("Interview with Ada");
     expect(titleFromFileName("folder/The lecture.mp3")).toBe("The lecture");
     expect(titleFromFileName(".mp3")).toBe(".mp3");

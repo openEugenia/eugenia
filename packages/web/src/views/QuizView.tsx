@@ -38,7 +38,7 @@ import { formatPercent, plural } from "../lib/format.ts";
 import { peekHandoff, takeHandoff } from "../lib/handoff.ts";
 import { useCanEdit, useDerived, useReveal } from "../lib/hooks.ts";
 import { useSourceIndex } from "../lib/indexing.ts";
-import { quizCards } from "../lib/graph.ts";
+import { quizCards } from "../lib/drawn.ts";
 import { loadCard, quizQuestion, quizReply, type CardContent } from "../lib/quiz.ts";
 import { href } from "../lib/router.ts";
 import { hasAI } from "../lib/settings.ts";
@@ -108,9 +108,9 @@ export function QuizView({ id, section }: { id: string; section?: string }) {
   const settings = useSettings((s) => s.settings);
   const online = useWiki((s) => s.online);
   const node = derived.tree.nodes.get(id);
-  // From a part of the index of a source: the index, to know what it proposed.
+  // From a part of the index of a reference: the index, to know what it proposed.
   const { index: sourceIndex } = useSourceIndex(
-    section && node?.type === "source" ? node : undefined,
+    section && node?.type === "reference" ? node : undefined,
   );
   const part = section && sourceIndex ? findIndexNode(sourceIndex.root, section) : undefined;
   const name = node ? (part && part.key ? `${node.title} › ${part.name}` : node.title) : "";
@@ -305,8 +305,8 @@ export function QuizView({ id, section }: { id: string; section?: string }) {
         <section className="oe-card">
           {cards.length === 0 ? (
             <EmptyState title="No flashcard to review">
-              {node.type === "source"
-                ? "None of the knowledge of this source is in your wiki yet: add some to review it."
+              {node.type === "reference"
+                ? "None of the knowledge of this reference is in your wiki yet: add some to review it."
                 : "This branch does not contain any flashcard yet: add some to its atomic knowledge to review it."}
             </EmptyState>
           ) : (

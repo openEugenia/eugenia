@@ -61,11 +61,11 @@ Commands:
       --local-only-private     Never sends private content to a remote provider
       --dry-run                Shows the descriptions without writing them
 
-  index [folder]        Generates the missing or stale source indexes: a model reads each source
+  index [folder]        Generates the missing or stale reference indexes: a model reads each reference
                         and describes its whole content as a knowledge tree, with the knowledge
                         worth extracting, in its _index/ folder (one index.md per section).
       --force                  Also regenerates current indexes
-      --node <id|folder>       One source, or the sources filed in a category
+      --node <id|folder>       One reference, or the references filed in a category
       --extract                Also adds the proposed knowledge to the wiki (new items
                                only), filed in its categories by the model
       --preset <preset>        Model and reasoning (default: small, or EUGENIA_INDEX_PRESET):
@@ -77,12 +77,12 @@ Commands:
                                EUGENIA_INDEX_BASE_URL); key MISTRAL_API_KEY or
                                EUGENIA_INDEX_API_KEY
       --local-only-private     Never sends private content to a remote provider
-      --dry-run                Shows the sources concerned without calling the model
+      --dry-run                Shows the references concerned without calling the model
 
   embed [folder]        Computes the missing or stale embeddings (search by meaning) of the
-                        pages, discussions and sections of the source indexes; never published.
+                        pages, discussions and sections of the reference indexes; never published.
       --force                  Also recomputes current embeddings
-      --node <id|folder>       Limits to one branch (with its sources and discussions)
+      --node <id|folder>       Limits to one branch (with its references and discussions)
       --model <model>          Model (default: mistral-embed, or EUGENIA_EMBED_MODEL)
       --base-url <url>         OpenAI-compatible server (default: Mistral, or
                                EUGENIA_EMBED_BASE_URL); key MISTRAL_API_KEY or

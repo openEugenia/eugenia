@@ -49,12 +49,12 @@ export const PAGE_TYPE_LABELS: Record<PageType, string> = {
   category: "category",
   knowledge: "knowledge",
   flashcard: "flashcard",
-  source: "source",
+  reference: "reference",
 };
 
 /**
  * Text of a page for Eugenia: statement of a knowledge item, question and answer of a
- * flashcard (with the statement of its knowledge item), record and content of a source.
+ * flashcard (with the statement of its knowledge item), record and content of a reference.
  */
 export async function pageText(
   view: Pick<WikiView, "readText" | "files"> & { tree?: WikiView["tree"] },
@@ -88,7 +88,7 @@ export async function pageText(
       .filter(Boolean)
       .join("\n\n");
   }
-  if (node.type === "source") {
+  if (node.type === "reference") {
     const f = doc.fields;
     const record = [
       f.authors?.length ? `Authors: ${f.authors.join(", ")}` : "",
@@ -188,9 +188,9 @@ export interface NavigatorOptions {
 
 /**
  * Navigation in the common hierarchy for questions (§8.5), limited to a scope: categories, then
- * their knowledge items, the sources filed in them and the discussions placed in them; a source
+ * their knowledge items, the references filed in them and the discussions placed in them; a reference
  * goes down into the sections of its index. The content of a knowledge item includes its
- * flashcards; the content of an indexed source is its index summary, not its full text.
+ * flashcards; the content of an indexed reference is its index summary, not its full text.
  * In the public scope, only public elements are shown.
  */
 export function treeNavigator(
@@ -228,7 +228,7 @@ export function treeNavigator(
     const kids = navigable(node);
     let description = node.description;
     let hasChildren = kids.length > 0 || discussionsAt(node.id).length > 0;
-    if (node.type === "source") {
+    if (node.type === "reference") {
       const index = indexOf(node);
       if (index?.description) description = index.description;
       hasChildren ||= (index?.children.length ?? 0) > 0;
@@ -273,13 +273,13 @@ export function treeNavigator(
     if (withPath) entry.path = discussionAncestors(tree, hierarchy, d.path).map((a) => a.title);
     return entry;
   };
-  /** Source and node of a section, if visible. */
+  /** Reference and node of a section, if visible. */
   const section = (
     id: string,
   ): { source: WikiNode; index: SourceIndexNode; node: SourceIndexNode } | undefined => {
     const ref = tree.sections.get(id);
     const source = ref ? tree.nodes.get(ref.sourceId) : undefined;
-    if (!ref || !source || source.type !== "source" || !visible(source)) return undefined;
+    if (!ref || !source || source.type !== "reference" || !visible(source)) return undefined;
     const index = indexOf(source);
     const node = index ? findIndexNode(index, ref.key) : undefined;
     return index && node ? { source, index, node } : undefined;
@@ -307,7 +307,7 @@ export function treeNavigator(
       if (node) return visible(node) && !node.virtual ? pageEntry(node, true) : undefined;
       const found = section(id);
       if (found) {
-        // Enclosing sections, between the source and the section.
+        // Enclosing sections, between the reference and the section.
         const between = indexAncestry(found.index, found.node.key).slice(1, -1);
         const path = [...pagePath(found.source), found.source.title, ...between.map((n) => n.name)];
         return sectionEntry(found.source, found.node, path);
@@ -321,7 +321,7 @@ export function treeNavigator(
       const node = tree.nodes.get(id);
       if (!node || !visible(node)) return [];
       const out: TreeEntry[] = await Promise.all(navigable(node).map((n) => pageEntry(n, false)));
-      if (node.type === "source") {
+      if (node.type === "reference") {
         const index = indexOf(node);
         for (const child of index?.children ?? []) out.push(sectionEntry(node, child));
       }
@@ -347,7 +347,7 @@ export function treeNavigator(
       if (d) return discussionText(readDiscussion(view, d.path));
       const node = tree.nodes.get(id);
       if (!node || !visible(node)) return "";
-      if (node.type === "source") {
+      if (node.type === "reference") {
         const index = indexOf(node);
         if (index) {
           const doc = parsePage(await view.readText(node.indexPath));
@@ -356,7 +356,7 @@ export function treeNavigator(
             f.authors?.length ? `Authors: ${f.authors.join(", ")}` : "",
             f.published ? `Published: ${f.published}` : "",
             f.url ? `URL: ${f.url}` : "",
-            `Summary of the source (from its index): ${index.description}`,
+            `Summary of the reference (from its index): ${index.description}`,
             index.children.length > 0
               ? `Sections: ${index.children.map((c) => c.name).join("; ")}.`
               : "",
@@ -381,10 +381,10 @@ export function treeNavigator(
 }
 
 /**
- * Plan to add the knowledge proposed by the index of a source to the wiki, without review:
- * Eugenia files it as for an extraction (§8.1), but **in the category of the source or below
+ * Plan to add the knowledge proposed by the index of a reference to the wiki, without review:
+ * Eugenia files it as for an extraction (§8.1), but **in the category of the reference or below
  * it** — the knowledge of a book stays in its branch, in existing subcategories or in new ones
- * she creates there. If she cannot, everything goes to the category of the source.
+ * she creates there. If she cannot, everything goes to the category of the reference.
  */
 export async function indexExtractionPlan(
   context: TaskContext,
@@ -404,7 +404,7 @@ export async function indexExtractionPlan(
     const plan = await categorizeKnowledge(context, {
       document: source.title,
       ...(summary ? { excerpt: summary } : {}),
-      // Only the branch of the source: an assignment elsewhere falls back on its category.
+      // Only the branch of the reference: an assignment elsewhere falls back on its category.
       categories: categoryOptions(view, 400, fallback),
       knowledge: candidates.map((c) => ({ title: c.title, knowledge: c.statement })),
       fallbackId: fallback,

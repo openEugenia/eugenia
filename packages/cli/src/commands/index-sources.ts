@@ -1,7 +1,7 @@
 /**
- * `eugenia index`: generates the missing or stale source indexes (§8.6). A Mistral model (a
- * preset, from Ministral to Mistral Large, with or without reasoning) reads each source and
- * describes it as a tree of sections, in the `_index/` folder of the source, with the knowledge
+ * `eugenia index`: generates the missing or stale reference indexes (§8.6). A Mistral model (a
+ * preset, from Ministral to Mistral Large, with or without reasoning) reads each reference and
+ * describes it as a tree of sections, in the `_index/` folder of the reference, with the knowledge
  * worth extracting.
  */
 import { resolve } from "node:path";
@@ -10,7 +10,7 @@ import {
   extractionChanges,
   indexKnowledge,
   newCandidates,
-  librarySources,
+  libraryReferences,
   readSourceIndex,
   sourceIndexChanges,
   sourceIndexDir,
@@ -39,7 +39,7 @@ import { findBranch } from "./summarize.ts";
 
 export interface IndexOptions {
   dir: string;
-  /** Source, or category whose filed sources are indexed (all the library by default). */
+  /** Reference, or category whose filed references are indexed (all the library by default). */
   node?: string;
   /** Also regenerates current indexes. */
   force: boolean;
@@ -91,12 +91,12 @@ export function indexProviderFromEnvironment(
   };
 }
 
-/** Sources of the branch: one source, or the sources filed in a category and below. */
+/** References of the branch: one reference, or the references filed in a category and below. */
 function sourcesOf(wiki: DiskWiki, node: string | undefined): WikiNode[] {
-  if (!node) return librarySources(wiki.tree).filter((s) => !s.virtual);
+  if (!node) return libraryReferences(wiki.tree).filter((s) => !s.virtual);
   const found = findBranch(wiki, node);
-  if (found.type === "source") return [found];
-  if (found.id === wiki.tree.libraryId) return librarySources(wiki.tree);
+  if (found.type === "reference") return [found];
+  if (found.id === wiki.tree.libraryId) return libraryReferences(wiki.tree);
   return sourcesInBranch(wiki.tree, found.id);
 }
 
@@ -118,13 +118,13 @@ export async function indexCommand(options: IndexOptions, log: Logger): Promise<
       plan = plan.filter((s) => s.node.isPublic);
       log.warn(
         yellow(
-          `${privateCount} private source(s) skipped: remote provider (--local-only-private).`,
+          `${privateCount} private reference(s) skipped: remote provider (--local-only-private).`,
         ),
       );
     } else {
       log.warn(
         yellow(
-          `The content of ${privateCount} private source(s) is going to be sent to ${label} (${model}).`,
+          `The content of ${privateCount} private reference(s) is going to be sent to ${label} (${model}).`,
         ),
       );
     }
@@ -132,7 +132,7 @@ export async function indexCommand(options: IndexOptions, log: Logger): Promise<
   const current = states.filter((s) => s.status === "current").length;
   log.info(
     bold(
-      `${plan.length} source(s) to index with ${label} (${model}), ${current} index(es) current.`,
+      `${plan.length} reference(s) to index with ${label} (${model}), ${current} index(es) current.`,
     ),
   );
   if (plan.length === 0) return 0;
@@ -186,7 +186,7 @@ export async function indexCommand(options: IndexOptions, log: Logger): Promise<
       if (candidates.length > 0) {
         try {
           // The categories of the wiki are sent to the model: not to a remote one with
-          // --local-only-private (everything then goes to the category of the source).
+          // --local-only-private (everything then goes to the category of the reference).
           const filing =
             !local && options.localOnlyPrivate
               ? {

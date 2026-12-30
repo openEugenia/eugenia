@@ -4,6 +4,7 @@ import {
   children,
   dirname,
   encodeLinkPath,
+  pageById,
   relativePath,
   type WikiNode,
   type WikiTree,
@@ -13,18 +14,19 @@ import { EUGENIA_LINK_PREFIX } from "@openeugenia/ai/constants";
 import { href } from "./router.ts";
 import { normalizeTerm } from "./text.ts";
 
-/** Pages offered to Eugenia for her link suggestions. */
+/** Pages offered to Eugenia for her link suggestions, among those she may read (`mayRead`). */
 export function relatedPages(
   tree: WikiTree,
   node: WikiNode | undefined,
   text: string,
+  mayRead: (page: WikiNode) => boolean,
   limit = 24,
 ): RelatedPage[] {
   const out = new Map<string, WikiNode>();
   // Flashcards are read from their knowledge item: offer the knowledge items.
   const add = (n: WikiNode | undefined): void => {
-    if (n && !n.virtual && n.type !== "flashcard" && n.id !== node?.id && out.size < limit)
-      out.set(n.id, n);
+    if (!n || n.virtual || n.type === "flashcard" || n.id === node?.id) return;
+    if (out.size < limit && mayRead(n)) out.set(n.id, n);
   };
   const parent = node?.parentId ? tree.nodes.get(node.parentId) : undefined;
   add(parent);
@@ -52,7 +54,7 @@ export function pathTitles(tree: WikiTree, node: WikiNode): string[] {
 
 /**
  * Replaces `eugenia:ID` links with relative links, readable outside the app: to the page, to
- * the source of a section of its index, or to the file of a discussion.
+ * the reference of a section of its index, or to the file of a discussion.
  */
 export function portableLinks(
   text: string,
@@ -61,13 +63,13 @@ export function portableLinks(
   discussionById?: ReadonlyMap<string, { path: string }>,
 ): string {
   return text.replace(/\]\(eugenia:([^)\s]+)\)/g, (match, id: string) => {
-    const target = tree.nodes.get(tree.sections.get(id)?.sourceId ?? id);
+    const target = pageById(tree, id);
     const file = target?.indexPath ?? discussionById?.get(id)?.path;
     return file ? `](${encodeLinkPath(relativePath(dirname(fromFile), file))})` : match;
   });
 }
 
-/** Address and title of an element cited by Eugenia: page, section of a source index, discussion. */
+/** Address and title of an element cited by Eugenia: page, section of a reference index, discussion. */
 export function elementLink(
   tree: WikiTree,
   discussionById: ReadonlyMap<string, { path: string; meta: { title: string } }>,

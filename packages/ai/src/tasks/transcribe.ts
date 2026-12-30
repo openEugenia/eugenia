@@ -1,6 +1,6 @@
 /**
- * Transcription of a recording (§8.1): an audio source becomes its text, as said — plain text,
- * cut into paragraphs to be read, then indexed like any other source.
+ * Transcription of a recording (§8.1): an audio reference becomes its text, as said — plain text,
+ * cut into paragraphs to be read, then indexed like any other reference.
  */
 import { AIError } from "../errors.ts";
 import type { AIProvider, TranscribeOptions } from "../types.ts";

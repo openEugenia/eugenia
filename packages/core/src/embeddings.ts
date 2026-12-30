@@ -1,7 +1,7 @@
 /**
  * Search by meaning: what the wiki, the library and the discussions say, as vectors. MooD keeps
  * the vector of each node in its `_embedding.json`, never published: pages, sections of the
- * sources, and messages of the discussions.
+ * references, and messages of the discussions.
  */
 import {
   Discussion,
@@ -20,7 +20,7 @@ import type { FileChange } from "./types.ts";
 /** `stale`: different text or model. */
 export type EmbeddingStatus = "current" | "stale" | "missing";
 
-/** Kind of element searched by meaning: a page, a discussion, a section of a source index. */
+/** Kind of element searched by meaning: a page, a discussion, a section of a reference index. */
 export type VectorKind = "page" | "discussion" | "section";
 
 export interface VectorItem {
@@ -30,11 +30,11 @@ export interface VectorItem {
   elementId: string;
   kind: VectorKind;
   title: string;
-  /** The page, or the source of a section. */
+  /** The page, or the reference of a section. */
   node?: WikiNode;
   /** `index.md` of a discussion. */
   discussionPath?: string;
-  /** Place of a section in the index of its source. */
+  /** Place of a section in the index of its reference. */
   sectionKey?: string;
   /** Text sent to the model. */
   text: string;

@@ -13,6 +13,7 @@ import {
   needsMigration,
   nodeForPath,
   openRepository,
+  pageById,
   parseConfig,
   PROMPTS_DIR,
   readContents,
@@ -61,11 +62,11 @@ export interface Derived {
   /** The messages of each discussion (not of the quizzes), by its path, as a tree. */
   threads: Map<string, ThreadMessage[]>;
   /**
-   * Common hierarchy: sources filed in the categories of the wiki, discussions placed under the
+   * Common hierarchy: references filed in the categories of the wiki, discussions placed under the
    * page they were started from.
    */
   hierarchy: Hierarchy;
-  /** Knowledge items that cite each source, or were extracted from it. */
+  /** Knowledge items that cite each reference, or were extracted from it. */
   knowledgeBySource: Map<string, string[]>;
   quizEvents: QuizEvent[];
   mastery: Map<string, CardState>;
@@ -218,6 +219,10 @@ export class Workspace implements WikiView {
     return this.backend.readBinary(this.stored(file));
   }
 
+  async readBytes(path: string): Promise<Uint8Array> {
+    return new Uint8Array(await (await this.readBinary(path)).arrayBuffer());
+  }
+
   private async readConfig(): Promise<string | undefined> {
     return this.files.has(CONFIG_PATH) ? this.readText(CONFIG_PATH) : undefined;
   }
@@ -261,7 +266,8 @@ export class Workspace implements WikiView {
     const discussionById = new Map<string, DiscussionEntry>();
     for (const entry of discussions) {
       if (entry.meta.id) discussionById.set(entry.meta.id, entry);
-      for (const id of discussionNodes(entry.meta)) {
+      const pages = discussionNodes(entry.meta).map((id) => pageById(tree, id)?.id ?? id);
+      for (const id of new Set(pages)) {
         discussionsByNode.set(id, [...(discussionsByNode.get(id) ?? []), entry]);
       }
     }

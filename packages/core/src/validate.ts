@@ -46,7 +46,7 @@ export function validateWiki(
       problems.push({
         level: "warning",
         code: "missing-source-file",
-        message: `The source "${node.title}" refers to the personal file "${node.file}", which cannot be found.`,
+        message: `The reference "${node.title}" refers to the personal file "${node.file}", which cannot be found.`,
         path: node.indexPath,
         nodeId: node.id,
       });

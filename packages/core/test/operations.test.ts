@@ -160,7 +160,7 @@ describe("operations across spaces", async () => {
     );
   });
 
-  it("deletes a source and keeps a free reference in the knowledge items", async () => {
+  it("deletes a reference and keeps a free reference in the knowledge items", async () => {
     const out = applyChanges(SPACES, await deleteNode(wiki.view, "L"));
     expect(Object.keys(out).some((p) => p.startsWith("library/book/"))).toBe(false);
     expect(parsePage(out["wiki/cat/fact/index.md"]!).fields.sources).toEqual([

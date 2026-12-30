@@ -42,7 +42,7 @@ export async function publishCommand(options: PublishOptions, log: Logger): Prom
   }
   const s = publication.stats;
   log.info(
-    `${s.pages} public page(s): ${s.knowledge} knowledge item(s), ${s.flashcards} flashcard(s), ${s.sources} source(s); ${s.records} private source(s) as bibliographic records only; ${s.summaries} description(s), ${s.attachments} attached file(s), ${s.discussions} discussion(s).`,
+    `${s.pages} public page(s): ${s.knowledge} knowledge item(s), ${s.flashcards} flashcard(s), ${s.sources} reference(s); ${s.records} private reference(s) as bibliographic records only; ${s.summaries} description(s), ${s.attachments} attached file(s), ${s.discussions} discussion(s).`,
   );
 
   const outDir = options.out

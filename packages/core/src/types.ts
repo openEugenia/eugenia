@@ -3,19 +3,20 @@
 /**
  * Page types: nodes stored as a folder containing an `index.md`.
  * - wiki: `category` (sub-wiki) → `knowledge` (atomic knowledge) → `flashcard`;
- * - library: `source`.
+ * - library: `reference`.
  */
-export type PageType = "category" | "knowledge" | "flashcard" | "source";
+export type PageType = "category" | "knowledge" | "flashcard" | "reference";
 
-export const PAGE_TYPES: readonly PageType[] = ["category", "knowledge", "flashcard", "source"];
+export const PAGE_TYPES: readonly PageType[] = ["category", "knowledge", "flashcard", "reference"];
 
 /** Repository spaces that contain pages. */
 export type Space = "wiki" | "library";
 
-/** Kind of a library source. */
-export type SourceKind = "book" | "article" | "website" | "video" | "audio" | "document" | "other";
+/** Kind of a reference of the library. */
+export type ReferenceKind =
+  "book" | "article" | "website" | "video" | "audio" | "document" | "other";
 
-export const SOURCE_KINDS: readonly SourceKind[] = [
+export const REFERENCE_KINDS: readonly ReferenceKind[] = [
   "book",
   "article",
   "website",
@@ -41,13 +42,13 @@ export type Visibility = "public" | "private";
 export type SummaryScope = "private" | "public";
 
 /**
- * Reference from a knowledge item to a source: preferably a library source (`ref`),
+ * What a knowledge item cites: preferably a reference of the library (`ref`),
  * otherwise a plain description or URL.
  */
-export interface SourceRef {
-  /** Identifier of a library source. */
+export interface CitedReference {
+  /** Identifier of a library reference. */
   ref?: string;
-  /** Location in the source: page, chapter, timestamp… */
+  /** Location in the reference: page, chapter, timestamp… */
   locator?: string;
   description?: string;
   url?: string;

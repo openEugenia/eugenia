@@ -1,7 +1,7 @@
 /**
  * Wiki tree (side panel): categories and atomic knowledge, collapsible, badges, gauges, drag and
  * drop (§9.2). Flashcards are viewed from their knowledge item. The library and the discussions
- * share this hierarchy (§5.10): each branch shows, discreetly, how many sources and discussions
+ * share this hierarchy (§5.10): each branch shows, discreetly, how many references and discussions
  * it holds, which open the library or the discussions filtered on it.
  */
 import { useEffect, useMemo, useState, type DragEvent } from "react";
@@ -32,7 +32,7 @@ interface TreeViewProps {
 const DRAG_TYPE = "application/x-eugenia-node";
 
 /**
- * Number of sources and discussions in each branch: a source counts for the category it is filed
+ * Number of references and discussions in each branch: a reference counts for the category it is filed
  * in and its ancestors, a discussion for the page it is placed under and its ancestors.
  */
 function branchCounts(derived: Derived): {
@@ -53,8 +53,8 @@ function branchCounts(derived: Derived): {
   const discussions = new Map<string, number>();
   for (const place of hierarchy.placeOf.values()) {
     const node = tree.nodes.get(place);
-    // A discussion about a source counts in the category of the source.
-    add(discussions, node?.type === "source" ? tree.nodes.get(node.filedIn ?? "") : node);
+    // A discussion about a reference counts in the category of the reference.
+    add(discussions, node?.type === "reference" ? tree.nodes.get(node.filedIn ?? "") : node);
   }
   return { sources, discussions };
 }
@@ -203,8 +203,8 @@ export function TreeView({
               <a
                 className="tree-count"
                 href={href({ name: "library", category: node.id })}
-                title={`${sourceCount} source(s) in this branch`}
-                aria-label={`Sources of this branch: ${sourceCount}`}
+                title={`${sourceCount} reference(s) in this branch`}
+                aria-label={`References of this branch: ${sourceCount}`}
                 onClick={onNavigate}
               >
                 <Library aria-hidden="true" />

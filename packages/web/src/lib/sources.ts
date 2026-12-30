@@ -1,18 +1,18 @@
-/** Sources cited by a knowledge item: on-the-fly creation of new library sources. */
+/** References cited by a knowledge item: on-the-fly creation of new library references. */
 import {
   createPage,
   type FileChange,
-  type SourceKind,
-  type SourceRef,
+  type ReferenceKind,
+  type CitedReference,
   type WikiView,
 } from "@openeugenia/core";
 
-/** Source to create in the library when saving. */
+/** Reference to create in the library when saving. */
 export interface NewSourceDraft {
-  /** Temporary reference used in the list of sources (`new:…`). */
+  /** Temporary reference used in the list of references (`new:…`). */
   key: string;
   title: string;
-  kind: SourceKind;
+  kind: ReferenceKind;
   url: string;
   authors: string;
 }
@@ -33,27 +33,27 @@ export function splitList(text: string): string[] {
 }
 
 /** Cleans a list of references (empty fields removed, empty references dropped). */
-export function cleanSourceRefs(sources: readonly SourceRef[]): SourceRef[] {
+export function cleanSourceRefs(sources: readonly CitedReference[]): CitedReference[] {
   return sources
     .map(
       (s) =>
         Object.fromEntries(
           Object.entries(s).filter(([, v]) => typeof v === "string" && v.trim() !== ""),
-        ) as SourceRef,
+        ) as CitedReference,
     )
     .filter((s) => s.ref || s.description || s.url);
 }
 
 /**
- * Creates the new referenced sources and replaces their temporary references with their
- * identifier. `reserved` receives the created paths (name collisions within a batch).
+ * Creates the references added on the fly, and replaces their temporary identifier with the
+ * final one. `reserved` receives the created paths (name collisions within a batch).
  */
 export function materializeSources(
   view: Pick<WikiView, "config" | "files" | "tree">,
-  sources: readonly SourceRef[],
+  sources: readonly CitedReference[],
   drafts: readonly NewSourceDraft[],
   reserved: string[],
-): { sources: SourceRef[]; changes: FileChange[] } {
+): { sources: CitedReference[]; changes: FileChange[] } {
   const library = view.tree.nodes.get(view.tree.libraryId)!;
   const ids = new Map<string, string>();
   const changes: FileChange[] = [];
@@ -65,7 +65,7 @@ export function materializeSources(
         parentPath: library.path,
         parentIsPublic: library.isPublic,
         title: draft.title,
-        type: "source",
+        type: "reference",
         kind: draft.kind,
         authors: splitList(draft.authors),
         ...(draft.url.trim() ? { url: draft.url.trim() } : {}),

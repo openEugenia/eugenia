@@ -1,5 +1,5 @@
 /**
- * Embedding vector of an indexed element (a page, or a section of the index of a source): its
+ * Embedding vector of an indexed element (a page, or a section of the index of a reference): its
  * values (1,024 for mistral-embed), its model and its state, to copy or download. Embeddings
  * are never published: this panel is for the owner only. The vector is read when the panel is
  * opened.

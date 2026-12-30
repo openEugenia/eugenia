@@ -73,8 +73,8 @@ export async function embeddingAccess(sendsPrivate = false): Promise<EmbeddingAc
 }
 
 /**
- * Context of the indexing of a source (the preset of the settings, or `preset`). A private
- * source follows the "local AI for private content" rule: with a remote indexing provider, it is
+ * Context of the indexing of a reference (the preset of the settings, or `preset`). A private
+ * reference follows the "local AI for private content" rule: with a remote indexing provider, it is
  * refused.
  */
 export async function indexingContext(
@@ -87,7 +87,7 @@ export async function indexingContext(
   if (!config) {
     throw new AIError(
       "config",
-      "Indexing of sources is not configured: add a Mistral key in the settings.",
+      "Indexing of references is not configured: add a Mistral key in the settings.",
     );
   }
   const provider = createProvider(config);
@@ -96,7 +96,7 @@ export async function indexingContext(
     if (useSettings.getState().settings.ai.localOnlyForPrivate === true) {
       throw new AIError(
         "privacy",
-        "This source is private, and you keep private content for a local AI: it cannot be indexed by a remote provider.",
+        "This reference is private, and you keep private content for a local AI: it cannot be indexed by a remote provider.",
       );
     }
     await acknowledgeRemote(provider);

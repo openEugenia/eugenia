@@ -6,7 +6,7 @@ import {
   flashcardsUnder,
   knowledgeOf,
   knowledgeUnder,
-  librarySources,
+  libraryReferences,
   nodeForPath,
   placementProblem,
   validateWiki,
@@ -76,9 +76,9 @@ describe("tree", async () => {
     expect(tree.nodes.get("Z")!.type).toBe("category");
     expect(tree.nodes.get("K")!.type).toBe("knowledge");
     expect(tree.nodes.get("C")!.type).toBe("flashcard");
-    expect(tree.nodes.get("W")!.type).toBe("source");
+    expect(tree.nodes.get("W")!.type).toBe("reference");
     expect(tree.nodes.get("W")!.space).toBe("library");
-    expect(tree.nodes.get("L")!.sourceKind).toBe("book");
+    expect(tree.nodes.get("L")!.referenceKind).toBe("book");
   });
 
   it("gathers the library under its root, as a flat list", () => {
@@ -87,7 +87,7 @@ describe("tree", async () => {
     expect(library.title).toBe("Library");
     expect(library.childIds).toEqual(["L", "W"]);
     expect(
-      librarySources(tree)
+      libraryReferences(tree)
         .map((n) => n.id)
         .sort(),
     ).toEqual(["L", "W"]);
@@ -117,7 +117,7 @@ describe("tree", async () => {
     expect(tree.nodes.get("C")!.isPublic).toBe(true);
     expect(tree.nodes.get("B")!.isPublic).toBe(false);
     expect(tree.nodes.get("Z")!.visibility).toBe("public");
-    // Each source has its own visibility (private by default).
+    // Each reference has its own visibility (private by default).
     expect(tree.nodes.get("W")!.isPublic).toBe(true);
     expect(tree.nodes.get("L")!.isPublic).toBe(false);
   });
@@ -148,7 +148,7 @@ describe("tree", async () => {
     const view = await memoryWiki({
       ...FILES,
       "wiki/alpha/orphan/index.md": page({ id: "O", type: "flashcard", title: "Orphan" }),
-      "wiki/source/index.md": page({ id: "SW", type: "reference", title: "Stray source" }),
+      "wiki/source/index.md": page({ id: "SW", type: "reference", title: "Stray reference" }),
     });
     expect(view.tree.nodes.get("O")!.type).toBe("flashcard");
     expect(view.tree.nodes.get("SW")!.type).toBe("category");

@@ -1,7 +1,7 @@
 /**
  * Creation of extracted knowledge in one batch of changes: the categories planned
- * by Eugenia, then the knowledge items, each with its first flashcard, citing the source they
- * were extracted from. Used for the knowledge proposed by the index of a source, added to the
+ * by Eugenia, then the knowledge items, each with its first flashcard, citing the reference they
+ * were extracted from. Used for the knowledge proposed by the index of a reference, added to the
  * wiki without review.
  */
 import { categoryForSource } from "./hierarchy.ts";
@@ -9,7 +9,7 @@ import { createFlashcard, createPage, updatePage, type WikiView } from "./operat
 import { serializeKnowledgeBody } from "./bodies.ts";
 import type { KnowledgeCandidate } from "./source-index.ts";
 import type { WikiTree } from "./tree.ts";
-import type { FileChange, SourceRef } from "./types.ts";
+import type { FileChange, CitedReference } from "./types.ts";
 
 /** A knowledge item to create, in an existing category or a planned one. */
 export interface KnowledgeDraft extends KnowledgeCandidate {
@@ -28,7 +28,7 @@ export interface CategoryDraft {
 export interface ExtractionPlan {
   knowledge: readonly KnowledgeDraft[];
   categories?: readonly CategoryDraft[];
-  /** Source the knowledge was extracted from: cited, and filed with it if it is not yet. */
+  /** Reference the knowledge was extracted from: cited, and filed with it if it is not yet. */
   sourceId?: string;
   now?: Date;
 }
@@ -51,8 +51,8 @@ export function knowledgeKey(text: string): string {
 }
 
 /**
- * Knowledge proposed for a source that is not in the wiki yet: a knowledge item extracted from
- * the source, or citing it, with the same title, is already there.
+ * Knowledge proposed for a reference that is not in the wiki yet: a knowledge item extracted from
+ * the reference, or citing it, with the same title, is already there.
  */
 export function newCandidates<T extends { title: string }>(
   tree: WikiTree,
@@ -126,7 +126,7 @@ export async function extractionChanges(
   };
   for (const key of used) make(key, 0);
 
-  const sources: SourceRef[] = plan.sourceId ? [{ ref: plan.sourceId }] : [];
+  const sources: CitedReference[] = plan.sourceId ? [{ ref: plan.sourceId }] : [];
   const knowledge: { id: string; title: string }[] = [];
   const filedIn: string[] = [];
   for (const draft of plan.knowledge) {
@@ -165,9 +165,9 @@ export async function extractionChanges(
     knowledge.push({ id: page.id, title: draft.title.trim() });
   }
 
-  // Common hierarchy: a source not filed yet is filed where its knowledge goes.
+  // Common hierarchy: a reference not filed yet is filed where its knowledge goes.
   const source = plan.sourceId ? tree.nodes.get(plan.sourceId) : undefined;
-  if (source?.type === "source" && !source.category && filedIn.length > 0) {
+  if (source?.type === "reference" && !source.category && filedIn.length > 0) {
     const parents = new Map([...created.values()].map((c) => [c.id, c.parentId]));
     const category = categoryForSource(
       filedIn,

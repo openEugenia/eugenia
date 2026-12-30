@@ -19,8 +19,8 @@ describe("routes", () => {
     { name: "edit", id: "01ABC" },
     { name: "new", parentId: "01ABC", type: "flashcard" },
     { name: "new", parentId: "01ABC", type: "knowledge" },
-    { name: "new", parentId: "virtual:library", type: "source" },
-    { name: "new", parentId: "virtual:library", type: "source", category: "01CAT" },
+    { name: "new", parentId: "virtual:library", type: "reference" },
+    { name: "new", parentId: "virtual:library", type: "reference", category: "01CAT" },
     { name: "extract", id: "01ABC", discussion: "discussions/2026-01-01-1000-x.md" },
     { name: "extract", discussion: "discussions/2026-01-01-1000-x.md" },
     { name: "extract" },
@@ -109,11 +109,8 @@ describe("routes", () => {
 
   it("carries the active card and the page open, readable", () => {
     expect(
-      urlOf(REPO, { name: "root", at: "01SRC#origins/lilitu", open: "/n/01SRC?s=origins" }),
-    ).toBe("?repo=alice/wiki&at=01SRC%23origins/lilitu&open=/n/01SRC%3Fs%3Dorigins");
-    expect(urlOf(REPO, { name: "root", at: "discussion:discussions/x.md" })).toBe(
-      "?repo=alice/wiki&at=discussion:discussions/x.md",
-    );
+      urlOf(REPO, { name: "root", at: "01CAT/references/01SRC", open: "/n/01SRC?s=origins" }),
+    ).toBe("?repo=alice/wiki&at=01CAT/references/01SRC&open=/n/01SRC%3Fs%3Dorigins");
     // A graph of a branch, of an earlier version: the graph, that branch active.
     expect(parseUrl("?repo=alice/wiki&view=/graph&root=01CAT")).toEqual({
       name: "root",
@@ -123,15 +120,16 @@ describe("routes", () => {
       name: "root",
       at: "01ABC",
     });
-    // The page it is about: that of the activity, else of the active card.
-    expect(routeNodeId({ name: "root", at: "01SRC#a/b" })).toBe("01SRC");
+    // The node it is about: that of the activity, else of the active card.
+    const nodeAt = (at: string) => routeNodeId({ name: "root", at });
+    expect(routeNodeId({ name: "root", at: "01ABC", open: "/n/01CAT/quiz" })).toBe("01CAT");
     expect(routeNodeId({ name: "root", at: "01ABC", open: "/library" })).toBe("01ABC");
-    expect(routeNodeId({ name: "root", at: "discussion:x.md" })).toBeUndefined();
-    expect(routeNodeId({ name: "root", at: "sources:01CAT~01SRC#a/b" })).toBe("01SRC");
-    expect(routeNodeId({ name: "root", at: "proposal:01SRC#a@0" })).toBe("01SRC");
-    expect(routeNodeId({ name: "root", at: "discussions:01CAT" })).toBeUndefined();
-    // An answer to a flashcard: the flashcard.
-    expect(routeNodeId({ name: "root", at: "answer:01CARD#0" })).toBe("01CARD");
+    expect(nodeAt("01CAT/references/01SRC")).toBe("01SRC");
+    expect(nodeAt("01CARD/shown/01ANSWER")).toBe("01ANSWER");
+    // A group, or knowledge to add: the node it is under.
+    expect(nodeAt("01CAT/discussions")).toBe("01CAT");
+    expect(nodeAt("01SRC/+1/+flashcard")).toBe("01SRC");
+    expect(nodeAt("%E0%A4%A")).toBeUndefined();
   });
 
   it("unknown route", () => {

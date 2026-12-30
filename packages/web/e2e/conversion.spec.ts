@@ -59,7 +59,7 @@ test("a public wiki published by an earlier version is read as it is", async ({ 
   await page.goto("?repo=alice/eugenia-wiki-public&view=/n/01M6DP0H707WPFZNQATGBZG5SB");
   await expect(page.locator(".knowledge")).toContainText("female demon of Jewish tradition");
   const sources = page.locator("section", {
-    has: page.getByRole("heading", { name: "Sources", level: 2 }),
+    has: page.getByRole("heading", { name: "References", level: 2 }),
   });
   await expect(sources.getByRole("link", { name: "Wikipedia: Lilith" })).toBeVisible();
   await expect(sources).toContainText("Record only");

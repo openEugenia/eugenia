@@ -70,8 +70,8 @@ describe("migration from format 2", () => {
       "---\nid: K\ntype: knowledge\ntitle: Fact\nextracted_from: S\nreferences:\n  - S\n  - reference: S\n    locator: p. 3\n  - description: A talk\nmood: happy\ncreated_at: 2026-01-02T03:04:05Z\nmodified_at: 2026-01-03T00:00:00Z\n---\n\nA **fact**.\n",
     );
     expect(wiki.tree.nodes.get("S")).toMatchObject({
-      type: "source",
-      sourceKind: "website",
+      type: "reference",
+      referenceKind: "website",
       published: "2019",
       url: "https://example.org/page",
       filedIn: "R",

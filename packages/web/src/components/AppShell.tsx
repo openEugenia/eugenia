@@ -28,7 +28,7 @@ import {
 import {
   discussionsInBranch,
   isInBranch,
-  librarySources,
+  libraryReferences,
   type SourceIndexNode,
   type WikiNode,
 } from "@openeugenia/core";
@@ -43,7 +43,7 @@ import { canEdit, useWiki } from "../store/wiki.ts";
 import {
   DiscussionKindIcon,
   RecordBadge,
-  SourceKindIcon,
+  ReferenceKindIcon,
   Spinner,
   VisibilityBadge,
 } from "./common.tsx";
@@ -112,7 +112,7 @@ function TasksIndicator() {
   );
 }
 
-/** Index of the open source, in the library panel: its sections, collapsible like the wiki. */
+/** Index of the open reference, in the library panel: its sections, collapsible like the wiki. */
 function IndexTree({
   source,
   currentSection,
@@ -199,7 +199,7 @@ const SECTIONS: { id: Section; label: string; icon: ReactNode }[] = [
   { id: "discussions", label: "Discussions", icon: <MessagesSquare aria-hidden="true" /> },
 ];
 
-/** Library in the side panel: sources by title, quick filter. */
+/** Library in the side panel: references by title, quick filter. */
 function LibraryPanel({
   derived,
   currentId,
@@ -210,9 +210,9 @@ function LibraryPanel({
 }: {
   derived: Derived;
   currentId: string | undefined;
-  /** Open section of the index of the current source. */
+  /** Open section of the index of the current reference. */
   currentSection: string | undefined;
-  /** Only the sources filed in this branch (library filtered by category). */
+  /** Only the references filed in this branch (library filtered by category). */
   branchId: string | undefined;
   owner: boolean;
   onNavigate(): void;
@@ -221,7 +221,7 @@ function LibraryPanel({
   const branch = branchId ? derived.tree.nodes.get(branchId) : undefined;
   const sources = useMemo(
     () =>
-      librarySources(derived.tree)
+      libraryReferences(derived.tree)
         .filter((s) => !branch || isInBranch(derived.tree, branch.id, s))
         .sort((a, b) => a.title.localeCompare(b.title, "en")),
     [derived.tree, branch],
@@ -246,15 +246,15 @@ function LibraryPanel({
         <input
           className="oe-input oe-input--sm"
           type="search"
-          placeholder="Filter sources…"
+          placeholder="Filter references…"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          aria-label="Filter sources"
+          aria-label="Filter references"
         />
       )}
       {sources.length === 0 ? (
         <p className="muted small side-panel__empty">
-          No sources. Add the books, articles and websites your knowledge comes from.
+          No references. Add the books, articles and websites your knowledge comes from.
         </p>
       ) : (
         <ul className="tree">
@@ -269,11 +269,11 @@ function LibraryPanel({
                   aria-current={s.id === currentId && !currentSection ? "page" : undefined}
                   onClick={onNavigate}
                 >
-                  <SourceKindIcon kind={s.sourceKind} />
+                  <ReferenceKindIcon kind={s.referenceKind} />
                   <span className="title">{s.title}</span>
                 </a>
                 <span className="tree-flags">
-                  <span className="muted small" title="Knowledge items citing this source">
+                  <span className="muted small" title="Knowledge items citing this reference">
                     {derived.knowledgeBySource.get(s.id)?.length ?? 0}
                   </span>
                   {owner && (
@@ -558,7 +558,7 @@ export function AppShell({ children, currentId }: { children: ReactNode; current
             }
             onClick={() => setSidebarOpen(false)}
           >
-            {section === "wiki" ? "Knowledge" : section === "library" ? "Sources" : "Recent"}
+            {section === "wiki" ? "Knowledge" : section === "library" ? "References" : "Recent"}
           </a>
           {editable && section === "wiki" && (
             <a
@@ -582,14 +582,14 @@ export function AppShell({ children, currentId }: { children: ReactNode; current
               href={href({
                 name: "new",
                 parentId: derived.tree.libraryId,
-                type: "source",
+                type: "reference",
                 ...(currentId && derived.tree.nodes.get(currentId)?.type === "category"
                   ? { category: currentId }
                   : {}),
               })}
-              title="New source"
+              title="New reference"
             >
-              <Plus aria-hidden="true" /> Source
+              <Plus aria-hidden="true" /> Reference
             </a>
           )}
           {editable && section === "discussions" && (

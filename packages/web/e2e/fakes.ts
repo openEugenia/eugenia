@@ -425,7 +425,7 @@ export async function installFakeClaude(
 
 /**
  * Requests received by the fake Mistral: texts of each call to /embeddings, model, reasoning and
- * source of each indexing request.
+ * reference of each indexing request.
  */
 export interface MistralCalls {
   embeddings: string[][];
@@ -487,7 +487,7 @@ export async function installFakeMistral(
       });
     }
     if (request.url().endsWith("/chat/completions")) {
-      // Indexing of a source: a tree named after the source, with one section and knowledge.
+      // Indexing of a reference: a tree named after the reference, with one section and knowledge.
       const body = JSON.parse(request.postData() ?? "{}") as {
         model: string;
         reasoning_effort?: string;
@@ -495,14 +495,14 @@ export async function installFakeMistral(
         messages: { role: string; content: string }[];
       };
       const user = body.messages.at(-1)?.content ?? "";
-      const title = /<title>(.*)<\/title>/.exec(user)?.[1] ?? "Source";
+      const title = /<title>(.*)<\/title>/.exec(user)?.[1] ?? "Reference";
       calls.chat.push({
         model: body.model,
         ...(body.reasoning_effort ? { reasoning: body.reasoning_effort } : {}),
         title,
       });
       if (options.chatDelayMs) await new Promise((r) => setTimeout(r, options.chatDelayMs));
-      // A tree drawn from the text of the source (the app keeps only what the source says).
+      // A tree drawn from the text of the reference (the app keeps only what the reference says).
       const sourceBody =
         /<source>\n[^\n]*\n(?:[A-Z][a-z]+: [^\n]*\n)*\n([\s\S]*?)\n<\/source>/.exec(user)?.[1];
       const sentence = (sourceBody ?? title)

@@ -53,8 +53,8 @@ export function WikiRoute({ route }: { route: Route }) {
       // The unified graph is the home of the wiki.
       return rootId ? <GraphView state={route} /> : null;
     case "node":
-      // The library root is the list of sources.
-      // The library root is the list of sources; a section is a page of the index of a source.
+      // The library root is the list of references.
+      // The library root is the list of references; a section is a page of the index of a reference.
       return route.id === libraryId ? (
         <LibraryView />
       ) : route.section ? (

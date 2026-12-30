@@ -90,3 +90,32 @@ export function discussionFiles(
     return rest && matches ? [{ path: rest, text: repo.read(path)! }] : [];
   });
 }
+
+/** The graph of the wiki, and its cards by title. */
+export function graphOf(page: Page) {
+  const graph = page.locator(".mood-canvas");
+  const card = (title: string | RegExp) =>
+    graph
+      .locator(".react-flow__node")
+      .filter({ has: page.locator(".mood-card__title", { hasText: title }) });
+  const active = graph.locator(".react-flow__node:has(.is-active)");
+  const title = active.locator(".mood-card__title");
+  /** Makes a card the active one, the whole graph shown first (it is centered at 100%). */
+  const pick = async (name: string | RegExp) => {
+    // (A click while the view moves may miss: again, until the card is the active one.)
+    await expect(async () => {
+      await page.getByRole("button", { name: "Show everything" }).click();
+      await card(name).click();
+      await expect(title).toHaveText(name, { timeout: 2000 });
+    }).toPass();
+  };
+  /** A message of a discussion. */
+  const message = (text: string | RegExp) =>
+    graph
+      .locator(".react-flow__node:has(.mood-card--bubble .mood-card__message)")
+      .filter({ hasText: text });
+  /** The folded references or discussions of a card. */
+  const group = (name: string) =>
+    graph.locator(".react-flow__node:has(.mood-card--group)").filter({ hasText: name });
+  return { graph, card, active, title, pick, message, group };
+}

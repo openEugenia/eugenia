@@ -88,7 +88,7 @@ const BASE: Files = {
   ),
   ...discussion("2026-01-01-1100-about-source", {
     id: "D2",
-    title: "About the source",
+    title: "About the reference",
     about: "SRC",
   }),
   ...discussion("2026-01-01-1200-quiz", { id: "Q", type: "quiz", title: "Quiz", about: "REL" }),
@@ -107,7 +107,7 @@ async function placed(files: Files) {
 }
 
 describe("common hierarchy", () => {
-  it("files each source in its category, at the root otherwise", async () => {
+  it("files each reference in its category, at the root otherwise", async () => {
     const { wiki } = await placed(BASE);
     const filed = (id: string): string | undefined => wiki.tree.nodes.get(id)?.filedIn;
     expect(filed("SRC")).toBe("MYT");
@@ -140,12 +140,12 @@ describe("common hierarchy", () => {
     expect(place("1300-note")).toBe("R");
     expect(hierarchy.discussionById.get("D2")?.path).toBe(D("1100-about-source"));
     expect(hierarchy.sourcesAt.get("MYT")?.map((s) => s.id)).toEqual(["SRC"]);
-    // A discussion about a source belongs to the branch of the category of the source.
+    // A discussion about a reference belongs to the branch of the category of the reference.
     expect(discussionInBranch(wiki.tree, hierarchy, "MYT", D("1100-about-source"))).toBe(true);
     expect(discussionInBranch(wiki.tree, hierarchy, "MYT", D("1300-note"))).toBe(false);
   });
 
-  it("files a source in another category, or at the root", async () => {
+  it("files a reference in another category, or at the root", async () => {
     const { wiki } = await placed(BASE);
     const [change] = await updatePage(wiki.view, "LOOSE", { category: "MYT" });
     expect(change).toMatchObject({ op: "write", path: "library/loose/index.md" });
@@ -158,7 +158,7 @@ describe("common hierarchy", () => {
     const { wiki } = await placed(BASE);
     const changes = await deleteNode(wiki.view, "MYT", { recursive: true });
     const after = await placed(applyChanges(BASE, changes));
-    // The source moves to the parent category, the discussion of the deleted knowledge too.
+    // The reference moves to the parent category, the discussion of the deleted knowledge too.
     expect(after.wiki.tree.nodes.get("SRC")?.filedIn).toBe("REL");
     expect(after.hierarchy.placeOf.get(D("1000-about-card"))).toBe("REL");
     const unknown = validateWiki(after.wiki.view).filter((p) => p.code === "unknown-node");
@@ -190,7 +190,7 @@ async function indexed(files: Files, root: KnowledgeNode = TREE): Promise<Files>
 
 const INDEX = "library/article/_index";
 
-describe("index of a source (_index/, one node per section)", () => {
+describe("index of a reference (_index/, one node per section)", () => {
   it("writes one node per section, and reads the tree back", async () => {
     const files = await indexed(BASE);
     expect(
@@ -254,7 +254,7 @@ describe("index of a source (_index/, one node per section)", () => {
     expect(indexKnowledge(doc.root).map((k) => k.key)).toEqual(["origins"]);
   });
 
-  it("replaces a previous index, and follows its source when it is renamed", async () => {
+  it("replaces a previous index, and follows its reference when it is renamed", async () => {
     const files = await indexed(BASE);
     const again = await indexed(files, { ...TREE, children: [TREE.children[1]!] });
     expect(
@@ -274,7 +274,7 @@ describe("index of a source (_index/, one node per section)", () => {
     );
   });
 
-  it("cleans the generated tree and detects a changed source", async () => {
+  it("cleans the generated tree and detects a changed reference", async () => {
     expect(
       normalizeKnowledgeTree({
         name: "  Root  ",
@@ -393,7 +393,7 @@ describe("publication of the common hierarchy", async () => {
     "library/book/_index/index.md": page({ model: "m" }, "What the book says."),
   };
 
-  it("publishes the index of a public source, and a category only if it is public", async () => {
+  it("publishes the index of a public reference, and a category only if it is public", async () => {
     const wiki = await memoryWiki(files);
     const publication = await buildPublication(wiki.view);
     const paths = publication.files.map((f) => f.path);
@@ -404,9 +404,9 @@ describe("publication of the common hierarchy", async () => {
     expect(publication.stats.indexes).toBe(1);
     const content = (path: string): string =>
       (publication.files.find((f) => f.path === path) as { content: string }).content;
-    // "Myths" is private: the public source is published without its category.
+    // "Myths" is private: the public reference is published without its category.
     expect(parsePage(content("library/article/index.md")).fields.category).toBeUndefined();
-    // The record of a private source keeps a public category.
+    // The record of a private reference keeps a public category.
     expect(parsePage(content("library/book/index.md")).fields.category).toBe("REL");
     expect(publication.index.texts["library/book/index.md"]).toContain("category: REL");
   });
@@ -427,7 +427,7 @@ describe("discussions of a branch", () => {
   });
 });
 
-describe("category of a source drawn from its knowledge", () => {
+describe("category of a reference drawn from its knowledge", () => {
   const parents: Record<string, string> = { S: "R", A: "S", P: "S", H: "R", N: "A" };
   const parentOf = (id: string): string | undefined => parents[id];
   it("takes the deepest common category, or the most used one", () => {

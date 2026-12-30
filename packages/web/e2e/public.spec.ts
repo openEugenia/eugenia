@@ -19,7 +19,7 @@ test.describe("public reading (anonymous)", () => {
     await expect(sidebar(page)).not.toContainText("First exoplanet");
     await expect(page.locator(".app-bar")).toContainText("Public");
     // Without an AI, a reader has no input to write to Eugenia.
-    await expect(page.locator(".card-input")).toHaveCount(0);
+    await expect(page.locator(".mood-field")).toHaveCount(0);
 
     await sidebar(page).getByRole("link", { name: "Religion and beliefs" }).click();
     await expect(
@@ -31,9 +31,9 @@ test.describe("public reading (anonymous)", () => {
       .first()
       .click();
     await expect(page.locator(".knowledge")).toContainText("female demon of Jewish tradition");
-    // The public source is cited; so is the private one, through its bibliographic record.
+    // The public reference is cited; so is the private one, through its bibliographic record.
     const sources = page.locator("section", {
-      has: page.getByRole("heading", { name: "Sources", level: 2 }),
+      has: page.getByRole("heading", { name: "References", level: 2 }),
     });
     await expect(sources.getByRole("link", { name: "Wikipedia: Lilith" })).toBeVisible();
     await expect(sources.getByRole("link", { name: "Article on Lilith" })).toBeVisible();
@@ -46,7 +46,7 @@ test.describe("public reading (anonymous)", () => {
     await expect(page.locator(".card-face")).toContainText("Tested knowledge");
   });
 
-  test("shows only the bibliographic record of a private source", async ({ page }) => {
+  test("shows only the bibliographic record of a private reference", async ({ page }) => {
     const { publicRepo } = await demoRepos();
     await installFakeGitHub(page, { token: "unused", repos: [publicRepo], raw: [publicRepo] });
     await page.goto("?repo=alice/eugenia-wiki-public&view=/library");
@@ -55,11 +55,11 @@ test.describe("public reading (anonymous)", () => {
     await expect(page.locator(".node-head")).toContainText("Record only");
     await expect(page.locator(".notice")).toContainText("Jane Doe");
     await expect(page.locator(".notice")).toContainText("https://example.org/lilith");
-    await expect(page.locator("main")).toContainText("The content of this source is private");
+    await expect(page.locator("main")).toContainText("The content of this reference is private");
     await expect(page.locator("main")).not.toContainText("stands for a deity");
     await expect(page.locator("main")).not.toContainText("article.pdf");
     // The public knowledge that cites it is listed.
-    await expect(page.locator("main")).toContainText("Knowledge drawn from this source");
+    await expect(page.locator("main")).toContainText("Knowledge drawn from this reference");
     await expect(
       page.locator("main").getByRole("link", { name: "Lilith", exact: true }),
     ).toBeVisible();
@@ -77,11 +77,11 @@ test.describe("public reading (anonymous)", () => {
     await expect(page.locator(".library-item")).toHaveCount(4);
     await page.locator(".library-item", { hasText: "Wikipedia: Lilith" }).click();
     await expect(page.locator(".notice")).toContainText("Website");
-    await expect(page.locator("main")).toContainText("Knowledge drawn from this source");
+    await expect(page.locator("main")).toContainText("Knowledge drawn from this reference");
     await expect(
       page.locator("main").getByRole("link", { name: "Lilith", exact: true }),
     ).toBeVisible();
-    // The index of a public source is published with it; the source is filed in its category.
+    // The index of a public reference is published with it; the reference is filed in its category.
     await page.goto("?repo=alice/eugenia-wiki-public&view=/n/01M6G9KPP03D31H8CGR4EZWQ50");
     await expect(page.locator(".source-filing")).toContainText(
       "Filed in Demo wiki › Science › Astronomy",

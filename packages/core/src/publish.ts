@@ -1,8 +1,8 @@
 /**
  * Publication: builds the files of the public repository from the private one. Only public pages
- * and public discussions are published. A private source is published as its bibliographic record
+ * and public discussions are published. A private reference is published as its bibliographic record
  * only (title, kind, authors, date, URL), so that public knowledge can still cite it. Links and
- * references to anything else that is not published disappear; the personal files of the sources,
+ * references to anything else that is not published disappear; the personal files of the references,
  * the quizzes, the embeddings and the knowledge to extract are never published.
  */
 import { Discussion, MarkdownDocument, Message, Section, type Node } from "@openeugenia/mood";
@@ -33,12 +33,12 @@ export interface PublicationStats {
   knowledge: number;
   flashcards: number;
   sources: number;
-  /** Private sources published as their bibliographic record only. */
+  /** Private references published as their bibliographic record only. */
   records: number;
   attachments: number;
   summaries: number;
   discussions: number;
-  /** Indexes of public sources (`_index/`). */
+  /** Indexes of public references (`_index/`). */
   indexes: number;
 }
 
@@ -68,21 +68,21 @@ function publicReadme(title: string, publicRepo: string | undefined, appUrl: str
 }
 
 /**
- * The only attributes of a private source that are published. Its content, personal file, tags,
+ * The only attributes of a private reference that are published. Its content, personal file, tags,
  * dates and any other key stay private.
  */
 const RECORD = ["id", "type", "title", "kind", "category", "authors", "published_at", "url"];
 
-/** True if a page is a private source, published as its bibliographic record. */
+/** True if a page is a private reference, published as its bibliographic record. */
 export function isSourceRecord(node: WikiNode): boolean {
-  return node.type === "source" && !node.isPublic;
+  return node.type === "reference" && !node.isPublic;
 }
 
 /** What is published, decided before any text is written: links and references depend on it. */
 interface Selection {
   /** Published pages, sections, discussions and messages. */
   nodes: Set<Node>;
-  /** Private sources: their record only. */
+  /** Private references: their record only. */
   records: Set<Node>;
   /** Published files that are not nodes, and the folders of the nodes. */
   paths: Set<string>;
@@ -117,8 +117,8 @@ export async function buildPublication(
   for (const page of pages) {
     const node = moodNode(view, page)!;
     selected.nodes.add(node);
-    // The index of a public source only says what its (public) text says.
-    if (page.type === "source" && page.sourceIndex) {
+    // The index of a public reference only says what its (public) text says.
+    if (page.type === "reference" && page.sourceIndex) {
       for (const n of node.tree()) if (n instanceof Section) selected.nodes.add(n);
       const root = page.sourceIndex.root && repository.read(page.sourceIndex.root.path);
       if (root) descriptions.set(joinPath(page.path, SOURCE_INDEX_DIR, "index.md"), root);
@@ -173,7 +173,7 @@ export async function buildPublication(
   stats.pages = pages.length;
   stats.knowledge = pages.filter((n) => n.type === "knowledge").length;
   stats.flashcards = pages.filter((n) => n.type === "flashcard").length;
-  stats.sources = pages.filter((n) => n.type === "source").length;
+  stats.sources = pages.filter((n) => n.type === "reference").length;
   stats.records = selected.records.size;
   stats.attachments = copies.length;
   stats.discussions = discussions.length;
@@ -250,13 +250,13 @@ function publishedNode(view: WikiView, node: Node, selected: Selection): string 
   };
   const { references, based_on, about, scope, extracted_from, category } = document.data;
   const patch: Record<string, unknown> = {
-    // The personal file of a source: not even its name.
+    // The personal file of a reference: not even its name.
     file: undefined,
   };
   const keep = (key: string, value: unknown, isKept: boolean): void => {
     if (value !== undefined && !isKept) patch[key] = undefined;
   };
-  // A source filed in a private category is at the root, like one filed nowhere.
+  // A reference filed in a private category is at the root, like one filed nowhere.
   keep("category", category, isPublished(category));
   keep("extracted_from", extracted_from, isPublished(extracted_from));
   keep("scope", scope, isPublished(scope));

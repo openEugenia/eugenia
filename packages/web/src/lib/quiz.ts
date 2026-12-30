@@ -56,8 +56,9 @@ export async function judgeAnswer(
   card: WikiNode,
   content: CardContent,
   answer: string,
+  signal?: AbortSignal,
 ): Promise<Judged> {
-  const context = await taskContext(!card.isPublic);
+  const context = await taskContext(!card.isPublic, signal);
   const evaluation = await evaluateAnswer(context, {
     knowledge: content.knowledge,
     question: content.question,
@@ -85,15 +86,16 @@ export function selfFeedback(score: number, content: CardContent): string {
 
 /**
  * Records an answer to a flashcard in the quiz of the day of its knowledge item (created if
- * needed): its mastery follows at once.
+ * needed): its mastery follows at once. Returns the identifier of the answer, or of the feedback
+ * if nothing was typed.
  */
 export async function recordAnswer(
   card: WikiNode,
   content: CardContent,
   entry: { answer: string; score: number; feedback: string; self: boolean },
-): Promise<void> {
+): Promise<string> {
   const { workspace, derived, stage } = useWiki.getState();
-  if (!workspace || !derived) return;
+  if (!workspace || !derived) throw new Error("No wiki open.");
   const knowledge = knowledgeOf(workspace.tree, card) ?? card;
   const title = `Quiz — ${knowledge.title}`;
   const today = new Date().toISOString().slice(0, 10);
@@ -109,13 +111,14 @@ export async function recordAnswer(
     ? readDiscussion(workspace, path)
     : newDiscussionDocument({ title, kind: "quiz", about: knowledge.id });
   const question = quizQuestion(card.id, content.question);
-  const messages = [question, ...quizReply(question, entry)];
+  const replies = quizReply(question, entry);
   const changes = await saveDiscussion(workspace, path, {
     ...doc,
-    messages: [...doc.messages, ...messages],
+    messages: [...doc.messages, question, ...replies],
   });
   // Saved to the repository with the other discussions.
   await stage(changes, `${title} (1 answer)`);
+  return replies[0]!.meta!.id!;
 }
 
 /** The question of a flashcard, in a quiz. */

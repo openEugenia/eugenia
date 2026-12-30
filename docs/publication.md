@@ -83,9 +83,9 @@ repository ("Contents" write access).
    page has an unreadable frontmatter, or if a public description was generated from a private
    node;
 2. builds the public tree: public pages (links to unpublished content turned into text, personal
-   files of sources removed), attached files, public descriptions (`_summary.public.md` renamed
-   `_summary.md`), the indexes of public sources (`_index/`), the bibliographic records of
-   private sources (see below), discussions marked public, a reduced `.notes/config.yml`, a
+   files of references removed), attached files, public descriptions (`_summary.public.md` renamed
+   `_summary.md`), the indexes of public references (`_index/`), the bibliographic records of
+   private references (see below), discussions marked public, a reduced `.notes/config.yml`, a
    `README.md` and `.notes/index.json`;
 3. pushes a **single commit** whose message repeats nothing from the private repository,
    replacing the history of the public repository.
@@ -93,23 +93,23 @@ repository ("Contents" write access).
 Quizzes, personal files, embeddings (`_embedding.json`) and the knowledge proposed by the indexes
 (`_knowledge.md`) are never published.
 
-The category a source is filed in (`category`) is only published if that category is public;
-otherwise the source appears at the root of the public part.
+The category a reference is filed in (`category`) is only published if that category is public;
+otherwise the reference appears at the root of the public part.
 
-## Indexes of sources
+## Indexes of references
 
-The index of a public source (its `_index/` pages, see [the storage format](format.md#index-of-a-source))
+The index of a public reference (its `_index/` pages, see [the storage format](format.md#index-of-a-reference))
 only describes its public content: it is published with it, so that questions asked about the
-public part of the wiki can use it. The index of a private source is never published, not even
+public part of the wiki can use it. The index of a private reference is never published, not even
 with its bibliographic record.
 
 To check locally: `eugenia publish . --out /tmp/public` builds the tree without pushing anything.
 
-## Private sources: bibliographic record only
+## Private references: bibliographic record only
 
-A private source of the library keeps its content (excerpts, summary, reading notes), its
+A private reference of the library keeps its content (excerpts, summary, reading notes), its
 personal file and its tags private. Its **bibliographic record** is published, so that public
-knowledge can still cite it and readers can find the source themselves:
+knowledge can still cite it and readers can find the reference themselves:
 
 ```yaml
 ---
@@ -126,12 +126,12 @@ visibility: private      # marks the record: the content is private
 
 Only these fields are published: `id`, `type`, `kind`, `title`, `authors`, `published_at`, `url`,
 `visibility: private`, and `category` if that category is public. Every other key is left out,
-as are the body and the index of the source. The citations of the
-source (`references`), `extracted_from` and the Markdown links to it stay in the public
-pages. The app shows such a source with a "Record only" badge. A private source whose
+as are the body and the index of the reference. The citations of the
+reference (`references`), `extracted_from` and the Markdown links to it stay in the public
+pages. The app shows such a reference with a "Record only" badge. A private reference whose
 frontmatter cannot be read is left out, with a warning.
 
-Do not put in the title, authors or URL of a private source anything you do not want to make
+Do not put in the title, authors or URL of a private reference anything you do not want to make
 public.
 
 ## After a new version of the format

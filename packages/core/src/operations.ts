@@ -25,7 +25,14 @@ import {
   type WikiNode,
   type WikiTree,
 } from "./tree.ts";
-import type { FileChange, PageType, RepoFile, SourceKind, SourceRef, Visibility } from "./types.ts";
+import type {
+  FileChange,
+  PageType,
+  RepoFile,
+  ReferenceKind,
+  CitedReference,
+  Visibility,
+} from "./types.ts";
 import { defaultVisibilityFor } from "./visibility.ts";
 
 /** Working view of a wiki: its files, the repository they make, and its pages. */
@@ -54,15 +61,15 @@ export interface NewPage {
   inheritVisibility?: boolean;
   tags?: string[];
   order?: number;
-  sources?: SourceRef[];
+  sources?: CitedReference[];
   extracted_from?: string;
-  /** Source: kind, authors, URL, publication date, personal file. */
-  kind?: SourceKind;
+  /** Reference: kind, authors, URL, publication date, personal file. */
+  kind?: ReferenceKind;
   authors?: string[];
   url?: string;
   published?: string;
   file?: string;
-  /** Source: wiki category it is filed in. */
+  /** Reference: wiki category it is filed in. */
   category?: string;
   id?: string;
   now?: Date;
@@ -161,15 +168,15 @@ export interface PagePatch {
   body?: string;
   tags?: string[];
   order?: number | null;
-  sources?: SourceRef[];
+  sources?: CitedReference[];
   visibility?: Visibility | null;
   extracted_from?: string | null;
-  kind?: SourceKind | null;
+  kind?: ReferenceKind | null;
   authors?: string[];
   url?: string | null;
   published?: string | null;
   file?: string | null;
-  /** Source: wiki category it is filed in (`null`: at the root). */
+  /** Reference: wiki category it is filed in (`null`: at the root). */
   category?: string | null;
 }
 
@@ -262,7 +269,7 @@ export interface DeleteOptions {
 
 /**
  * Deletes a page (and its branch); incoming links become plain text. Knowledge items that cited a
- * deleted source keep a free reference (its title); what was filed or discussed in the deleted
+ * deleted reference still cite its title; what was filed or discussed in the deleted
  * branch moves up to where the branch was.
  */
 export async function deleteNode(
@@ -280,7 +287,7 @@ export async function deleteNode(
   }
   const fallback = getNode(
     tree,
-    (page.type === "source" ? page.filedIn : page.parentId) ?? tree.rootId,
+    (page.type === "reference" ? page.filedIn : page.parentId) ?? tree.rootId,
   );
   return changesOf(
     repository,
@@ -308,7 +315,7 @@ function detach(
     id === undefined || isKept(id) ? id : fallback.id;
   if (node instanceof Knowledge) {
     const { extracted_from } = node.attributes;
-    const sources = readFields(node.frontmatter).sources?.map((source): SourceRef => {
+    const sources = readFields(node.frontmatter).sources?.map((source): CitedReference => {
       const cited = source.ref ? removed.get(source.ref) : undefined;
       if (!cited) return source;
       const { locator, url = cited instanceof Reference ? cited.attributes.url : undefined } =

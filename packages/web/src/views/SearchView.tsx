@@ -1,7 +1,7 @@
 /**
  * Full-text search with filters by type, tag, visibility and mastery (§9.2, view 9), and, for
  * the owner, search by meaning across the common hierarchy (§14): pages, discussions and the
- * sections of the source indexes.
+ * sections of the reference indexes.
  */
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ListTree, Sparkles } from "lucide-react";
@@ -110,7 +110,7 @@ export function SearchView({ q }: { q?: string }) {
     };
   }, [semantic, semanticQuery]);
 
-  // By meaning, the closest elements also include sections of source indexes and discussions.
+  // By meaning, the closest elements also include sections of reference indexes and discussions.
   const elements = useMemo(() => {
     if (!meaning || !text || !hits || !semantic) return [];
     const byId = new Map(semantic.items.map((i) => [i.id, i]));
@@ -213,7 +213,7 @@ export function SearchView({ q }: { q?: string }) {
             <option value="category">Categories</option>
             <option value="knowledge">Atomic knowledge</option>
             <option value="flashcard">Flashcards</option>
-            <option value="source">Sources</option>
+            <option value="reference">References</option>
           </select>
           <select
             className="oe-select"
@@ -276,7 +276,7 @@ export function SearchView({ q }: { q?: string }) {
           ) : (
             <span className="muted">
               {indexed} / {plural(semantic.items.length, "element")} indexed (pages, discussions,
-              sections of the source indexes)
+              sections of the reference indexes)
               {pending.length > 0 && ` · ${plural(pending.length, "element")} to index`}
             </span>
           )}
@@ -364,7 +364,7 @@ export function SearchView({ q }: { q?: string }) {
             </ul>
             {elements.length > 0 && (
               <>
-                <h2 className="small">In your sources and discussions</h2>
+                <h2 className="small">In your references and discussions</h2>
                 <ul className="link-list">
                   {elements.map(({ id, score, item }) => {
                     const discussion = derived.hierarchy.discussionById.get(id);

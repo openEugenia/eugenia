@@ -93,7 +93,7 @@ function readme(config: Pick<WikiConfig, "title" | "root" | "library" | "discuss
     "Personal knowledge wiki managed with [Eugenia](https://github.com/openEugenia/eugenia).",
     "",
     `- \`${config.root}/\`: the wiki, from categories to atomic knowledge and its flashcards.`,
-    `- \`${config.library}/\`: the library, the sources this knowledge comes from.`,
+    `- \`${config.library}/\`: the library, the references this knowledge comes from.`,
     `- \`${config.discussions}/\`: discussions with Eugenia, questions, quizzes and quick notes.`,
     "- Each page is a folder containing an `index.md`.",
     "- Files and folders starting with `_` or `.` are reserved for the application.",

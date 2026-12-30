@@ -1,10 +1,10 @@
 /**
- * Extraction of atomic knowledge (§8.1): a text (library source, discussion or quick note,
+ * Extraction of atomic knowledge (§8.1): a text (library reference, discussion or quick note,
  * pasted text, PDF), the highlights of Eugenia and of the user, the proposals (statement, bold
  * target, title, first flashcard), the categories that group the knowledge of the document
  * (existing ones, or new ones proposed by Eugenia, as Wikipedia would file it), then a single
- * commit. A pasted text or a PDF becomes a library source; the extracted knowledge cites its
- * sources.
+ * commit. A pasted text or a PDF becomes a library reference; the extracted knowledge cites its
+ * references.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -33,10 +33,10 @@ import {
   type DiscussionDocument,
   parsePage,
   serializeKnowledgeBody,
-  SOURCE_KINDS,
+  REFERENCE_KINDS,
   type FileChange,
-  type SourceKind,
-  type SourceRef,
+  type ReferenceKind,
+  type CitedReference,
   updatePage,
 } from "@openeugenia/core";
 import {
@@ -55,10 +55,10 @@ import {
   Breadcrumb,
   ErrorBox,
   InfoBox,
-  SOURCE_KIND_LABELS,
+  REFERENCE_KIND_LABELS,
   Spinner,
 } from "../components/common.tsx";
-import { SourcesEditor } from "../components/SourcesEditor.tsx";
+import { ReferencesEditor } from "../components/ReferencesEditor.tsx";
 import { taskContext } from "../lib/ai.ts";
 import { fileToBase64, safeFileName } from "../lib/files.ts";
 import { plural } from "../lib/format.ts";
@@ -71,7 +71,7 @@ import { materializeSources, splitList, type NewSourceDraft } from "../lib/sourc
 import { errorMessage, toast } from "../store/ui.ts";
 import { useWiki } from "../store/wiki.ts";
 
-/** Origin of the text: library source, discussion, pasted text or PDF. */
+/** Origin of the text: library reference, discussion, pasted text or PDF. */
 type Origin = "source" | "discussion" | "paste" | "pdf";
 type Step = "source" | "highlight" | "propose" | "done";
 
@@ -79,7 +79,7 @@ interface Source {
   kind: Origin;
   title: string;
   text: string;
-  /** Source or discussion the text comes from. */
+  /** Reference or discussion the text comes from. */
   originId?: string;
   isPublic: boolean;
   pdf?: { name: string; base64: string };
@@ -144,13 +144,13 @@ export function ExtractionView({
 }: {
   id?: string;
   discussion?: string;
-  /** Starts from the knowledge proposed by the index of the source (`.`: the whole index). */
+  /** Starts from the knowledge proposed by the index of the reference (`.`: the whole index). */
   fromIndex?: string;
 }) {
   const derived = useDerived();
   const editable = useCanEdit();
   const node = id ? derived.tree.nodes.get(id) : undefined;
-  const isSourceNode = node?.type === "source" && !node.virtual;
+  const isSourceNode = node?.type === "reference" && !node.virtual;
   const nodeText = useText(isSourceNode ? node.indexPath : undefined);
   // A discussion, read whole.
   const [discussionDoc, setDiscussionDoc] = useState<DiscussionDocument | null>(null);
@@ -184,20 +184,20 @@ export function ExtractionView({
   }, [handoff]);
   const [pasteTitle, setPasteTitle] = useState("");
   const [pasteText, setPasteText] = useState(handoff?.text ?? "");
-  const [sourceKind, setSourceKind] = useState<SourceKind>("article");
+  const [referenceKind, setSourceKind] = useState<ReferenceKind>("article");
   const [sourceUrl, setSourceUrl] = useState("");
   const [sourceAuthors, setSourceAuthors] = useState("");
   const [pdf, setPdf] = useState<{ name: string; base64: string; text: string } | null>(null);
   const [attachPdf, setAttachPdf] = useState(true);
   // Default category of the knowledge: the category the extraction started from, or the one the
-  // source is filed in.
+  // reference is filed in.
   const defaultCategory =
     node?.type === "category" && node.space === "wiki"
       ? node.id
       : isSourceNode && node.filedIn
         ? node.filedIn
         : derived.tree.rootId;
-  // Knowledge proposed by the index of the source (all of it, or that of a section).
+  // Knowledge proposed by the index of the reference (all of it, or that of a section).
   const { index } = useSourceIndex(isSourceNode ? node : undefined);
   const indexed = useMemo(() => {
     if (!index) return [];
@@ -215,8 +215,10 @@ export function ExtractionView({
     return indexKnowledge(start).filter((k) => kept.has(k.candidate));
   }, [index, fromIndex, derived.tree, node]);
   const startedFromIndex = useRef(false);
-  // Sources cited by all the extracted knowledge (on top of the imported text).
-  const [citations, setCitations] = useState<SourceRef[]>(isSourceNode ? [{ ref: node.id }] : []);
+  // References cited by all the extracted knowledge (on top of the imported text).
+  const [citations, setCitations] = useState<CitedReference[]>(
+    isSourceNode ? [{ ref: node.id }] : [],
+  );
   const [drafts, setDrafts] = useState<NewSourceDraft[]>([]);
   const [source, setSource] = useState<Source | null>(null);
   const [highlights, setHighlights] = useState<Highlight[]>([]);
@@ -229,7 +231,7 @@ export function ExtractionView({
     categories: { id: string; title: string }[];
   }>({ knowledge: [], categories: [] });
   const textRef = useRef<HTMLDivElement>(null);
-  // The knowledge drawn from a source stays in its branch: its category or below it.
+  // The knowledge drawn from a reference stays in its branch: its category or below it.
   const categories = useMemo(
     () => categoryOptions(derived, 400, isSourceNode ? node.filedIn : undefined),
     [derived, isSourceNode, node],
@@ -327,8 +329,8 @@ export function ExtractionView({
     if (!next || !next.text.trim())
       return toast(
         kind === "source"
-          ? "This source has no content: paste an excerpt into it or import the text."
-          : "The source text is empty.",
+          ? "This reference has no content: paste an excerpt into it or import the text."
+          : "The text is empty.",
         "error",
       );
     setSource(next);
@@ -556,7 +558,7 @@ export function ExtractionView({
         });
         madeCategories.push({ id: page.id, title: category.title.trim() });
       }
-      // Common hierarchy: the source is filed where its knowledge goes.
+      // Common hierarchy: the reference is filed where its knowledge goes.
       const parentIds = new Map([...newCategories.values()].map((c) => [c.id, c.parentId]));
       const sourceCategory = categoryForSource(
         selected.map((p) => categoryId(p.categoryId)),
@@ -564,9 +566,9 @@ export function ExtractionView({
         tree.rootId,
       );
       const filedCategory = sourceCategory !== tree.rootId ? sourceCategory : undefined;
-      // 2. Pasted text or PDF: new library source, with its file.
+      // 2. Pasted text or PDF: new library reference, with its file.
       let originId = source.originId;
-      const refs: SourceRef[] = [...citations];
+      const refs: CitedReference[] = [...citations];
       let newSource: string | undefined;
       if (source.kind === "paste" || source.kind === "pdf") {
         const library = tree.nodes.get(tree.libraryId)!;
@@ -577,8 +579,8 @@ export function ExtractionView({
             parentPath: library.path,
             parentIsPublic: library.isPublic,
             title: source.title,
-            type: "source",
-            kind: sourceKind,
+            type: "reference",
+            kind: referenceKind,
             authors: splitList(sourceAuthors),
             ...(sourceUrl.trim() ? { url: sourceUrl.trim() } : {}),
             ...(fileName ? { file: fileName } : {}),
@@ -601,9 +603,9 @@ export function ExtractionView({
         newSource = page.id;
         refs.unshift({ ref: page.id });
       } else if (source.kind === "source" && originId && filedCategory) {
-        // A source not filed yet is filed with its first extraction.
+        // A reference not filed yet is filed with its first extraction.
         const origin = tree.nodes.get(originId);
-        if (origin?.type === "source" && !origin.category) {
+        if (origin?.type === "reference" && !origin.category) {
           changes.push(...(await updatePage(workspace, originId, { category: filedCategory })));
         }
       }
@@ -649,7 +651,7 @@ export function ExtractionView({
       );
       setCreated({ knowledge: made, categories: madeCategories });
       setStep("done");
-      // The new source is indexed (if automatic indexing is on).
+      // The new reference is indexed (if automatic indexing is on).
       if (newSource) void autoIndex([newSource]);
     } catch (error) {
       toast(errorMessage(error), "error");
@@ -686,7 +688,7 @@ export function ExtractionView({
         {(["source", "highlight", "propose", "done"] as const).map((s, i) => (
           <li key={s} className={step === s ? "is-current" : ""}>
             <span className="num">{i + 1}</span>
-            {["Source text", "Highlighting", "Proposals", "Done"][i]}
+            {["Text", "Highlighting", "Proposals", "Done"][i]}
           </li>
         ))}
       </ol>
@@ -711,7 +713,7 @@ export function ExtractionView({
                 className={`oe-button oe-button--sm ${kind === "source" ? "" : "oe-button--ghost"}`}
                 onClick={() => setKind("source")}
               >
-                This source
+                This reference
               </button>
             )}
             {discussion && (
@@ -753,19 +755,19 @@ export function ExtractionView({
           {kind === "discussion" && (
             <p className="muted">
               The exchange with Eugenia will be analyzed. The extracted knowledge will keep track of
-              it; without an external source, it will be marked "needs a source": you can attach one
-              at the proposals step.
+              it; without an external reference, it will be marked "needs a reference": you can
+              attach one at the proposals step.
             </p>
           )}
           {(kind === "paste" || kind === "pdf") && (
             <div className="form-grid">
               <p className="muted small">
-                The text becomes a new source of your library, cited by the extracted knowledge.
+                The text becomes a new reference of your library, cited by the extracted knowledge.
               </p>
               <div className="form-row">
                 <div className="oe-field">
                   <label className="oe-label" htmlFor="source-title">
-                    Source title
+                    Reference title
                   </label>
                   <input
                     id="source-title"
@@ -782,12 +784,12 @@ export function ExtractionView({
                   <select
                     id="source-kind"
                     className="oe-select"
-                    value={sourceKind}
-                    onChange={(e) => setSourceKind(e.target.value as SourceKind)}
+                    value={referenceKind}
+                    onChange={(e) => setSourceKind(e.target.value as ReferenceKind)}
                   >
-                    {SOURCE_KINDS.map((k) => (
+                    {REFERENCE_KINDS.map((k) => (
                       <option key={k} value={k}>
-                        {SOURCE_KIND_LABELS[k]}
+                        {REFERENCE_KIND_LABELS[k]}
                       </option>
                     ))}
                   </select>
@@ -871,7 +873,9 @@ export function ExtractionView({
                           checked={attachPdf}
                           onChange={(e) => setAttachPdf(e.target.checked)}
                         />
-                        <span>Attach the PDF to the source (personal file, never published)</span>
+                        <span>
+                          Attach the PDF to the reference (personal file, never published)
+                        </span>
                       </label>
                     </>
                   )}
@@ -889,7 +893,7 @@ export function ExtractionView({
                 className="oe-button oe-button--secondary"
                 onClick={() => void proposeFromIndex()}
                 disabled={Boolean(busy) || nodeText.loading}
-                title="The knowledge proposed when the source was indexed: review it, without highlighting"
+                title="The knowledge proposed when the reference was indexed: review it, without highlighting"
               >
                 <ListTree aria-hidden="true" /> Use the {plural(indexed.length, "item")} proposed by
                 the index
@@ -929,7 +933,7 @@ export function ExtractionView({
                 <Highlighter aria-hidden="true" /> Highlight the selection
               </button>
             </div>
-            <div ref={textRef} className="source-text" aria-label="Source text">
+            <div ref={textRef} className="source-text" aria-label="Text to highlight">
               {segments(source.text, highlights).map((seg, i) =>
                 seg.count === 0 ? (
                   <span key={i}>{seg.text}</span>
@@ -1044,17 +1048,17 @@ export function ExtractionView({
               </button>
             </div>
           </div>
-          <section className="oe-card section" aria-label="Sources of the knowledge">
-            <h3 style={{ margin: 0 }}>Sources</h3>
+          <section className="oe-card section" aria-label="References of the knowledge">
+            <h3 style={{ margin: 0 }}>References</h3>
             <p className="muted small">
               {source?.kind === "paste" || source?.kind === "pdf"
-                ? `Each knowledge item will cite the new source "${source.title}", and the sources added here.`
-                : "Each knowledge item will cite the sources below."}
+                ? `Each knowledge item will cite the new reference "${source.title}", and the references added here.`
+                : "Each knowledge item will cite the references below."}
               {citations.length === 0 && source?.kind === "discussion"
-                ? ' Without a source, they will be marked "needs a source": preferably back them with an external source.'
+                ? ' Without a reference, they will be marked "needs a reference": preferably back them with an external reference.'
                 : ""}
             </p>
-            <SourcesEditor
+            <ReferencesEditor
               tree={derived.tree}
               sources={citations}
               onChange={setCitations}
@@ -1260,7 +1264,7 @@ export function ExtractionView({
         </section>
       )}
       {source && step !== "source" && step !== "done" && (
-        <p className="muted small section">Source: {source.title}</p>
+        <p className="muted small section">From: {source.title}</p>
       )}
     </div>
   );

@@ -1,6 +1,6 @@
 /**
- * Section of the index of a source (§8.6), browsed like a category of the wiki: where it is (the
- * wiki, the source, the enclosing sections), what it says, the knowledge it proposes, its
+ * Section of the index of a reference (§8.6), browsed like a category of the wiki: where it is (the
+ * wiki, the reference, the enclosing sections), what it says, the knowledge it proposes, its
  * subsections, and the sections before and after it.
  */
 import { ChevronLeft, ChevronRight, ListTree, MessageSquare } from "lucide-react";
@@ -13,7 +13,7 @@ import {
   IndexingProgress,
   ProposedKnowledge,
   sectionHref,
-} from "../components/SourcePanels.tsx";
+} from "../components/ReferencePanels.tsx";
 import { plural } from "../lib/format.ts";
 import { useCanEdit, useDerived, useIsOwner } from "../lib/hooks.ts";
 import { useSourceIndex } from "../lib/indexing.ts";
@@ -26,10 +26,12 @@ export function SectionView({ sourceId, sectionKey }: { sourceId: string; sectio
   const source = derived.tree.nodes.get(sourceId);
   const { index, error } = useSourceIndex(source);
 
-  if (!source || source.type !== "source") {
+  if (!source || source.type !== "reference") {
     return (
       <div className="page">
-        <ErrorBox title="Source not found">This source does not exist, or no longer does.</ErrorBox>
+        <ErrorBox title="Reference not found">
+          This reference does not exist, or no longer does.
+        </ErrorBox>
       </div>
     );
   }
@@ -41,7 +43,7 @@ export function SectionView({ sourceId, sectionKey }: { sourceId: string; sectio
         <Breadcrumb tree={derived.tree} node={source} />
         <ErrorBox title="Section not found">
           {error ??
-            "This part of the index does not exist, or no longer does: the source may have been indexed again."}{" "}
+            "This part of the index does not exist, or no longer does: the reference may have been indexed again."}{" "}
           <a href={href({ name: "node", id: source.id })}>Back to "{source.title}"</a>
         </ErrorBox>
       </div>
@@ -86,7 +88,7 @@ export function SectionView({ sourceId, sectionKey }: { sourceId: string; sectio
             className="oe-button oe-button--ghost oe-button--sm"
             href={href({ name: "discussion", about: source.id })}
           >
-            <MessageSquare aria-hidden="true" /> Discuss the source
+            <MessageSquare aria-hidden="true" /> Discuss the reference
           </a>
         )}
         <IndexingProgress sourceId={source.id} />

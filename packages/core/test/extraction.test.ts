@@ -40,7 +40,7 @@ describe("knowledge proposed by an index, added without review", () => {
     expect(knowledgeKey("**Apogée** of the Moon")).toBe("apogee of the moon");
   });
 
-  it("creates the planned categories, the knowledge and their flashcards, citing the source", async () => {
+  it("creates the planned categories, the knowledge and their flashcards, citing the reference", async () => {
     const wiki = await memoryWiki(BASE);
     const result = await extractionChanges(wiki.view, {
       sourceId: "SRC",
@@ -68,13 +68,13 @@ describe("knowledge proposed by an index, added without review", () => {
       answer: "Black Moon",
     });
     expect(files["wiki/science/astronomy/perigee/index.md"]).toContain("type: knowledge");
-    // The source, not filed yet, is filed where its knowledge goes: their common category.
+    // The reference, not filed yet, is filed where its knowledge goes: their common category.
     expect(parsePage(files["library/moon/index.md"]!).fields.category).toBe("AST");
     const after = await memoryWiki(files);
     expect(after.tree.problems.filter((p) => p.level === "error")).toEqual([]);
   });
 
-  it("leaves an already filed source where it is", async () => {
+  it("leaves an already filed reference where it is", async () => {
     const files = {
       ...BASE,
       "library/moon/index.md": page({

@@ -1,6 +1,6 @@
 /**
  * Eugenia's tasks (§8.6, §11.2): what she does in the background while the user keeps browsing
- * — the indexing of the sources and the re-evaluation of the stale sub-wiki descriptions —, the
+ * — the indexing of the references and the re-evaluation of the stale sub-wiki descriptions —, the
  * tasks waiting or running, and the work there is to do. Each task is saved as soon as it is
  * done, without asking node by node.
  */
@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { FileText, ListTree, Play, RefreshCw, Square } from "lucide-react";
 import {
   hierarchyAncestors,
-  librarySources,
+  libraryReferences,
   sourceIndexState,
   type SourceIndexState,
 } from "@openeugenia/core";
@@ -16,11 +16,11 @@ import { DEFAULT_INDEX_PRESET, INDEX_MODEL_PRESETS } from "@openeugenia/ai/const
 import {
   EmptyState,
   InfoBox,
-  SourceKindIcon,
+  ReferenceKindIcon,
   Spinner,
   VisibilityBadge,
 } from "../components/common.tsx";
-import { INDEX_STATUS_LABELS, IndexingProgress } from "../components/SourcePanels.tsx";
+import { INDEX_STATUS_LABELS, IndexingProgress } from "../components/ReferencePanels.tsx";
 import { formatDate, plural } from "../lib/format.ts";
 import { useCanEdit, useDerived, useIsOwner } from "../lib/hooks.ts";
 import { queueIndexing } from "../lib/indexing.ts";
@@ -82,7 +82,7 @@ export function TasksView() {
   const [states, setStates] = useState<Map<string, SourceIndexState> | null>(null);
   const sources = useMemo(
     () =>
-      librarySources(derived.tree)
+      libraryReferences(derived.tree)
         .filter((s) => !s.virtual)
         .sort((a, b) => a.title.localeCompare(b.title, "en")),
     [derived.tree],
@@ -135,9 +135,9 @@ export function TasksView() {
         <div>
           <h1>Eugenia's tasks</h1>
           <p className="muted">
-            Eugenia works in the background while you browse: she indexes your sources and keeps the
-            descriptions of your sub-wikis up to date. Each result is saved as soon as it is done,
-            without asking you for each one.
+            Eugenia works in the background while you browse: she indexes your references and keeps
+            the descriptions of your sub-wikis up to date. Each result is saved as soon as it is
+            done, without asking you for each one.
           </p>
         </div>
       </header>
@@ -217,10 +217,10 @@ export function TasksView() {
 
       <section className="section">
         <div className="section__head">
-          <h2>Indexes of the sources</h2>
+          <h2>Indexes of the references</h2>
         </div>
         <p className="muted small">
-          Each source is read once by a model and described as a tree of knowledge, browsed like
+          Each reference is read once by a model and described as a tree of knowledge, browsed like
           your wiki, with the knowledge worth extracting, which you add to your wiki when you wish.
           Eugenia answers your questions from these indexes.
         </p>
@@ -261,7 +261,7 @@ export function TasksView() {
                       )
                     }
                   >
-                    <Play aria-hidden="true" /> Index {plural(todo.length, "source")}
+                    <Play aria-hidden="true" /> Index {plural(todo.length, "reference")}
                   </button>
                 </div>
               </div>
@@ -270,7 +270,7 @@ export function TasksView() {
         )}
 
         {sources.length === 0 ? (
-          <EmptyState icon={<ListTree aria-hidden="true" />} title="No source to index">
+          <EmptyState icon={<ListTree aria-hidden="true" />} title="No reference to index">
             Add the books, articles and websites your knowledge comes from to your library.
           </EmptyState>
         ) : !states ? (
@@ -290,7 +290,7 @@ export function TasksView() {
                 <li key={s.id}>
                   <div className="library-item oe-card">
                     <span className="library-item__icon">
-                      <SourceKindIcon kind={s.sourceKind} />
+                      <ReferenceKindIcon kind={s.referenceKind} />
                     </span>
                     <span className="library-item__main">
                       <a className="library-item__title" href={href({ name: "node", id: s.id })}>

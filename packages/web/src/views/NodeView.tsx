@@ -1,7 +1,7 @@
 /**
  * Page of a node (§9.2, views 2 and 3): category (description, subcategories, knowledge),
- * atomic knowledge (statement, sources, flashcards), flashcard (question, answer, the answers
- * given to it in the quizzes, mastery), library source (bibliographic record, file, knowledge
+ * atomic knowledge (statement, references, flashcards), flashcard (question, answer, the answers
+ * given to it in the quizzes, mastery), library reference (bibliographic record, file, knowledge
  * drawn from it). Every action on the node is here: in the unified graph, it is the window of a
  * card. Its visibility badge makes it public or private in one click.
  */
@@ -44,8 +44,8 @@ import {
   parseSummary,
   placementProblem,
   reminders,
-  sourceRefLabel,
-  type SourceRef,
+  citedReferenceLabel,
+  type CitedReference,
   type WikiNode,
 } from "@openeugenia/core";
 import { CategorySuggestions } from "../components/CategorySuggestions.tsx";
@@ -58,8 +58,8 @@ import {
   ErrorBox,
   InfoBox,
   RecordBadge,
-  SOURCE_KIND_LABELS,
-  SourceKindIcon,
+  REFERENCE_KIND_LABELS,
+  ReferenceKindIcon,
   SummaryStatusBadge,
   TypeIcon,
   typeLabel,
@@ -70,7 +70,11 @@ import { EmbeddingPanel } from "../components/EmbeddingPanel.tsx";
 import { FlashcardSuggestions } from "../components/FlashcardSuggestions.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { NodePicker } from "../components/NodePicker.tsx";
-import { CategorySources, SourceFiling, SourceIndexPanel } from "../components/SourcePanels.tsx";
+import {
+  CategorySources,
+  ReferenceFiling,
+  SourceIndexPanel,
+} from "../components/ReferencePanels.tsx";
 import {
   DeleteDialog,
   moveWithConfirmation,
@@ -267,30 +271,31 @@ function ChildCard({ child, mastery }: { child: WikiNode; mastery: BranchMastery
   );
 }
 
-/** Sources cited by a knowledge item: library sources or free references. */
-function KnowledgeSources({ node, sources }: { node: WikiNode; sources: SourceRef[] }) {
+/** What a knowledge item cites: references of the library, or plain descriptions. */
+function KnowledgeSources({ node, sources }: { node: WikiNode; sources: CitedReference[] }) {
   const derived = useDerived();
   const owner = useIsOwner();
   const editable = useCanEdit();
   return (
     <section className="section">
       <div className="section__head">
-        <h2>Sources</h2>
+        <h2>References</h2>
         {editable && (
           <a
             className="oe-button oe-button--ghost oe-button--sm"
             href={href({ name: "edit", id: node.id })}
           >
-            <Plus aria-hidden="true" /> {sources.length > 0 ? "Edit the sources" : "Add a source"}
+            <Plus aria-hidden="true" />{" "}
+            {sources.length > 0 ? "Edit the references" : "Add a reference"}
           </a>
         )}
       </div>
       {sources.length === 0 ? (
         <div className="oe-alert oe-alert--warning">
-          <strong className="oe-alert__title">Needs a source</strong>
+          <strong className="oe-alert__title">Needs a reference</strong>
           No source backs this knowledge item yet. Attach it to a source of your{" "}
           <a href={href({ name: "library" })}>library</a> (book, article, website…), or first add
-          the source that confirms it.
+          the reference that confirms it.
         </div>
       ) : (
         <ul className="link-list">
@@ -300,7 +305,7 @@ function KnowledgeSources({ node, sources }: { node: WikiNode; sources: SourceRe
               <li key={i}>
                 {target ? (
                   <>
-                    <SourceKindIcon kind={target.sourceKind} />
+                    <ReferenceKindIcon kind={target.referenceKind} />
                     <a href={href({ name: "node", id: target.id })}>{target.title}</a>
                     {target.authors.length > 0 && (
                       <span className="muted small">{target.authors.join(", ")}</span>
@@ -311,7 +316,7 @@ function KnowledgeSources({ node, sources }: { node: WikiNode; sources: SourceRe
                   <>
                     <Link2 aria-hidden="true" />
                     <span className="muted">
-                      {source.description || "Source not available (deleted)"}
+                      {source.description || "Reference not available (deleted)"}
                     </span>
                   </>
                 ) : (
@@ -319,10 +324,10 @@ function KnowledgeSources({ node, sources }: { node: WikiNode; sources: SourceRe
                     <Link2 aria-hidden="true" />
                     {source.url ? (
                       <a href={source.url} target="_blank" rel="noopener noreferrer">
-                        {sourceRefLabel(source)}
+                        {citedReferenceLabel(source)}
                       </a>
                     ) : (
-                      <span>{sourceRefLabel(source)}</span>
+                      <span>{citedReferenceLabel(source)}</span>
                     )}
                     <span className="oe-badge" title="Free reference, outside the library">
                       Outside the library
@@ -399,11 +404,12 @@ function KnowledgeFlashcards({ node }: { node: WikiNode }) {
   );
 }
 
-/** Bibliographic record of a source: kind, authors, date, URL, personal file. */
+/** Bibliographic record of a reference: kind, authors, date, URL, personal file. */
 function SourceRecord({ node, file }: { node: WikiNode; file?: string }) {
   const owner = useIsOwner();
   const rows: { label: string; value: ReactNode }[] = [];
-  if (node.sourceKind) rows.push({ label: "Kind", value: SOURCE_KIND_LABELS[node.sourceKind] });
+  if (node.referenceKind)
+    rows.push({ label: "Kind", value: REFERENCE_KIND_LABELS[node.referenceKind] });
   if (node.authors.length > 0) rows.push({ label: "Authors", value: node.authors.join(", ") });
   if (node.published) rows.push({ label: "Published", value: node.published });
   if (node.url)
@@ -502,8 +508,8 @@ export function NodeView({ id }: { id: string }) {
   const children = node.childIds.map((cid) => derived.tree.nodes.get(cid)!);
   const cards = flashcardsUnder(derived.tree, node.id);
   const isRoot = node.id === derived.tree.rootId;
-  const isSource = node.type === "source";
-  // Private source in the public part: only its bibliographic record is published.
+  const isSource = node.type === "reference";
+  // Private reference in the public part: only its bibliographic record is published.
   const isRecord = isSource && !owner && !node.isPublic && !node.virtual;
   const threshold = derived.config.mastery.reminder_threshold;
   const reminderGroups = isRoot && owner ? reminders(derived.tree, derived.mastery, threshold) : [];
@@ -703,10 +709,10 @@ export function NodeView({ id }: { id: string }) {
       )}
 
       {isSource && <SourceRecord node={node} {...(personalFile ? { file: personalFile } : {})} />}
-      {isSource && !node.virtual && <SourceFiling node={node} />}
+      {isSource && !node.virtual && <ReferenceFiling node={node} />}
       {isRecord && (
-        <InfoBox title="Private source">
-          The content of this source is private: only its bibliographic record (title, kind,
+        <InfoBox title="Private reference">
+          The content of this reference is private: only its bibliographic record (title, kind,
           authors, date, URL) is published, so that the knowledge of this wiki can cite it.
         </InfoBox>
       )}
@@ -730,7 +736,7 @@ export function NodeView({ id }: { id: string }) {
         {doc && node.type === "category" && doc.body.trim() === "" && children.length === 0 && (
           <EmptyState title="Empty category">
             {editable
-              ? "Add atomic knowledge or subcategories to it, or extract knowledge from a source of your library."
+              ? "Add atomic knowledge or subcategories to it, or extract knowledge from a reference of your library."
               : "This category does not contain anything yet."}
           </EmptyState>
         )}
@@ -802,7 +808,7 @@ export function NodeView({ id }: { id: string }) {
       {isSource && (
         <section className="section">
           <div className="section__head">
-            <h2>Knowledge drawn from this source</h2>
+            <h2>Knowledge drawn from this reference</h2>
             {editable && (
               <a
                 className="oe-button oe-button--ghost oe-button--sm"
@@ -813,7 +819,7 @@ export function NodeView({ id }: { id: string }) {
             )}
           </div>
           {usedBy.length === 0 ? (
-            <p className="muted small">No knowledge item cites this source yet.</p>
+            <p className="muted small">No knowledge item cites this reference yet.</p>
           ) : (
             <ul className="link-list">
               {usedBy.map((k) => (

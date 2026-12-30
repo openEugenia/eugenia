@@ -1,6 +1,6 @@
 /**
  * `eugenia embed`: computes the missing or stale embeddings, for the app's search by meaning
- * across the common hierarchy: pages, sections of the source indexes and messages of the
+ * across the common hierarchy: pages, sections of the reference indexes and messages of the
  * discussions. Each has its `_embedding.json`, never published.
  */
 import { resolve } from "node:path";
@@ -78,9 +78,9 @@ export async function embedCommand(options: EmbedOptions, log: Logger): Promise<
     ? [
         branch,
         ...descendants(tree, branch.id),
-        // Sources filed in the branch (common hierarchy).
+        // References filed in the branch (common hierarchy).
         ...[...tree.nodes.values()].filter(
-          (n) => n.type === "source" && n.id !== branch.id && isInBranch(tree, branch.id, n),
+          (n) => n.type === "reference" && n.id !== branch.id && isInBranch(tree, branch.id, n),
         ),
       ]
     : [...tree.nodes.values()];
@@ -110,7 +110,7 @@ export async function embedCommand(options: EmbedOptions, log: Logger): Promise<
   const count = (kind: string): number => plan.filter((e) => e.kind === kind).length;
   log.info(
     bold(
-      `${plan.length} embedding(s) to compute with ${label} (${model}): ${count("page")} page(s), ${count("discussion")} message(s) of discussions, ${count("section")} section(s) of source indexes; ${current} current.`,
+      `${plan.length} embedding(s) to compute with ${label} (${model}): ${count("page")} page(s), ${count("discussion")} message(s) of discussions, ${count("section")} section(s) of reference indexes; ${current} current.`,
     ),
   );
   if (plan.length === 0) return 0;

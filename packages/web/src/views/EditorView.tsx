@@ -1,7 +1,7 @@
 /**
  * Page editor (§9.2, view 10), according to its type: category (introduction text), atomic
- * knowledge (statement, notes, sources; first flashcard on creation), flashcard (question and
- * answer), library source (bibliographic record, personal file, content). Metadata is a form,
+ * knowledge (statement, notes, references; first flashcard on creation), flashcard (question and
+ * answer), library reference (bibliographic record, personal file, content). Metadata is a form,
  * never raw frontmatter.
  */
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -21,12 +21,12 @@ import {
   relativePath,
   serializeFlashcardBody,
   serializeKnowledgeBody,
-  SOURCE_KINDS,
+  REFERENCE_KINDS,
   updatePage,
   type FileChange,
   type PageType,
-  type SourceKind,
-  type SourceRef,
+  type ReferenceKind,
+  type CitedReference,
   type WikiNode,
 } from "@openeugenia/core";
 import {
@@ -34,7 +34,7 @@ import {
   ErrorBox,
   InfoBox,
   Loading,
-  SOURCE_KIND_LABELS,
+  REFERENCE_KIND_LABELS,
   VisibilityBadge,
 } from "../components/common.tsx";
 import { Markdown } from "../components/Markdown.tsx";
@@ -44,7 +44,7 @@ import {
   type MarkdownEditorHandle,
 } from "../components/MarkdownEditor.tsx";
 import { NodePicker } from "../components/NodePicker.tsx";
-import { SourcesEditor } from "../components/SourcesEditor.tsx";
+import { ReferencesEditor } from "../components/ReferencesEditor.tsx";
 import { fileToBase64, safeFileName } from "../lib/files.ts";
 import { useDerived, useText } from "../lib/hooks.ts";
 import { autoIndex } from "../lib/indexing.ts";
@@ -56,7 +56,7 @@ import { useWiki } from "../store/wiki.ts";
 
 type EditorProps =
   | { mode: "edit"; id: string }
-  /** `category`: the category a new source is filed in. */
+  /** `category`: the category a new reference is filed in. */
   | { mode: "new"; parentId: string; type: PageType; category?: string };
 
 interface Upload {
@@ -68,7 +68,7 @@ const NEW_TITLES: Record<PageType, string> = {
   category: "New category",
   knowledge: "New atomic knowledge item",
   flashcard: "New flashcard",
-  source: "New source",
+  reference: "New reference",
 };
 
 function Field({
@@ -178,7 +178,7 @@ export function EditorView(props: EditorProps) {
   const [title, setTitle] = useState("");
   const [tags, setTags] = useState("");
   const [order, setOrder] = useState("");
-  // Category and source: Markdown body; knowledge: statement and notes.
+  // Category and reference: Markdown body; knowledge: statement and notes.
   const [body, setBody] = useState("");
   const [statement, setStatement] = useState("");
   const [notes, setNotes] = useState("");
@@ -186,15 +186,15 @@ export function EditorView(props: EditorProps) {
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
   const [legacyKnowledge, setLegacyKnowledge] = useState<string | undefined>(undefined);
-  // Knowledge: cited sources and sources to create.
-  const [sources, setSources] = useState<SourceRef[]>([]);
+  // Knowledge: cited references and references to create.
+  const [sources, setSources] = useState<CitedReference[]>([]);
   const [drafts, setDrafts] = useState<NewSourceDraft[]>([]);
-  // Source: category it is filed in, bibliographic record and personal file.
+  // Reference: category it is filed in, bibliographic record and personal file.
   const [category, setCategory] = useState<string | undefined>(
     props.mode === "new" ? props.category : undefined,
   );
   const [categoryPicker, setCategoryPicker] = useState(false);
-  const [kind, setKind] = useState<SourceKind>("website");
+  const [kind, setKind] = useState<ReferenceKind>("website");
   const [authors, setAuthors] = useState("");
   const [url, setUrl] = useState("");
   const [published, setPublished] = useState("");
@@ -259,8 +259,8 @@ export function EditorView(props: EditorProps) {
           detail:
             n.type === "knowledge"
               ? "knowledge"
-              : n.type === "source"
-                ? "source"
+              : n.type === "reference"
+                ? "reference"
                 : n.type === "flashcard"
                   ? "flashcard"
                   : "category",
@@ -329,14 +329,14 @@ export function EditorView(props: EditorProps) {
       const orderValue = order.trim() === "" ? null : Number(order);
       const reserved: string[] = [];
       const changes: FileChange[] = [];
-      let citations: SourceRef[] | undefined;
+      let citations: CitedReference[] | undefined;
       if (type === "knowledge") {
         const materialized = materializeSources(workspace, sources, drafts, reserved);
         changes.push(...materialized.changes);
         citations = materialized.sources;
       }
       const sourceFields =
-        type === "source"
+        type === "reference"
           ? {
               kind,
               authors: splitList(authors),
@@ -432,8 +432,8 @@ export function EditorView(props: EditorProps) {
       }
       toast("Changes pending: remember to save them to the repository.", "success");
       navigate({ name: "node", id: targetId });
-      // A new or changed source is indexed (if automatic indexing is on).
-      if (type === "source") void autoIndex([targetId]);
+      // A new or changed reference is indexed (if automatic indexing is on).
+      if (type === "reference") void autoIndex([targetId]);
     } catch (error) {
       toast(errorMessage(error), "error");
     } finally {
@@ -506,14 +506,14 @@ export function EditorView(props: EditorProps) {
       <h1>{props.mode === "new" ? NEW_TITLES[type] : `Edit "${node!.title}"`}</h1>
       {props.mode === "new" && (
         <p className="muted">
-          {type === "source"
+          {type === "reference"
             ? "In the library."
             : type === "flashcard"
               ? `For the knowledge item "${parent!.title}".`
               : `In "${parent!.title}".`}{" "}
           A new page is private by default; you can make it public afterwards.
-          {type === "source" &&
-            " The bibliographic record of a private source (title, kind, authors, date, URL) is still published, so that public knowledge can cite it."}
+          {type === "reference" &&
+            " The bibliographic record of a private reference (title, kind, authors, date, URL) is still published, so that public knowledge can cite it."}
         </p>
       )}
 
@@ -547,7 +547,7 @@ export function EditorView(props: EditorProps) {
                 placeholder="astronomy, moon"
               />
             </Field>
-            {type !== "source" && (
+            {type !== "reference" && (
               <Field id="order" label="Order (optional)">
                 <input
                   id="order"
@@ -564,9 +564,9 @@ export function EditorView(props: EditorProps) {
           <p className="small muted">
             Visibility: <VisibilityBadge visibility={node.isPublic ? "public" : "private"} /> — can
             be changed from the page, following the publication rules.
-            {type === "source" &&
+            {type === "reference" &&
               !node.isPublic &&
-              " Only the bibliographic record (title, kind, authors, date, URL) of a private source is published."}
+              " Only the bibliographic record (title, kind, authors, date, URL) of a private reference is published."}
           </p>
         )}
       </div>
@@ -616,9 +616,9 @@ export function EditorView(props: EditorProps) {
           </div>
           <section className="section">
             <div className="section__head">
-              <h2>Sources</h2>
+              <h2>References</h2>
             </div>
-            <SourcesEditor
+            <ReferencesEditor
               tree={derived.tree}
               sources={sources}
               onChange={setSources}
@@ -656,7 +656,7 @@ export function EditorView(props: EditorProps) {
         </div>
       )}
 
-      {type === "source" && (
+      {type === "reference" && (
         <>
           <div className="form-grid section">
             <Field id="category" label="Category">
@@ -689,14 +689,14 @@ export function EditorView(props: EditorProps) {
                 )}
               </div>
               <span className="oe-help">
-                The category of your wiki this source deals with: it appears there, and the
+                The category of your wiki this reference deals with: it appears there, and the
                 questions about this category search it.
               </span>
             </Field>
             {categoryPicker && (
               <NodePicker
                 open
-                title="File the source in…"
+                title="File the reference in…"
                 tree={derived.tree}
                 filter={(n) => isCategory(n)}
                 onClose={() => setCategoryPicker(false)}
@@ -712,11 +712,11 @@ export function EditorView(props: EditorProps) {
                   id="kind"
                   className="oe-select"
                   value={kind}
-                  onChange={(e) => setKind(e.target.value as SourceKind)}
+                  onChange={(e) => setKind(e.target.value as ReferenceKind)}
                 >
-                  {SOURCE_KINDS.map((k) => (
+                  {REFERENCE_KINDS.map((k) => (
                     <option key={k} value={k}>
-                      {SOURCE_KIND_LABELS[k]}
+                      {REFERENCE_KIND_LABELS[k]}
                     </option>
                   ))}
                 </select>
@@ -782,7 +782,7 @@ export function EditorView(props: EditorProps) {
           </div>
           {markdownBody(
             "Content (summary, excerpts, reading notes)",
-            "Paste an excerpt or summarize the source: you can then extract knowledge from it.",
+            "Paste an excerpt or summarize the reference: you can then extract knowledge from it.",
           )}
         </>
       )}

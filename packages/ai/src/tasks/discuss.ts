@@ -1,6 +1,6 @@
 /**
  * Discussions with Eugenia (§8.4): free discussion from a page, or quick note (Eugenia
- * immediately answers with candidate knowledge and source leads).
+ * immediately answers with candidate knowledge and reference leads).
  */
 import type { DiscussionKind } from "@openeugenia/core";
 import type { ChatMessage, GenerateRequest } from "../types.ts";
@@ -33,10 +33,10 @@ export interface DiscussionInput {
   /** Page the discussion was opened from, if any. */
   page?: DiscussionPage;
   related: readonly RelatedPage[];
-  /** Library sources, which the assistant may recommend. */
+  /** Library references, which the assistant may recommend. */
   sources?: readonly RelatedPage[];
   /**
-   * Knowledge of the tree found for the last message (wiki, sources and their index,
+   * Knowledge of the tree found for the last message (wiki, references and their index,
    * discussions): Eugenia's answer is based on it only.
    */
   knowledge?: readonly KnowledgeExcerpt[];
@@ -71,7 +71,7 @@ export function discussionRequest(context: TaskContext, input: DiscussionInput):
   }
   parts.push(`<related_pages>\n${pagesList(input.related) || "(none)"}\n</related_pages>`);
   if (input.sources) {
-    parts.push(`<library>\n${pagesList(input.sources) || "(no source)"}\n</library>`);
+    parts.push(`<library>\n${pagesList(input.sources) || "(no reference)"}\n</library>`);
   }
   parts.push(
     `<knowledge>\n${

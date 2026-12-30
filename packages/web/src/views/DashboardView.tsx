@@ -67,7 +67,7 @@ export function DashboardView() {
       knowledge: [...tree.nodes.values()].filter((n) => n.type === "knowledge").length,
       unsourced: [...tree.nodes.values()].filter((n) => n.type === "knowledge" && !n.sourced)
         .length,
-      sources: [...tree.nodes.values()].filter((n) => n.type === "source").length,
+      sources: [...tree.nodes.values()].filter((n) => n.type === "reference").length,
     };
   }, [cards, mastery, quizEvents, today, threshold, tree]);
 
@@ -144,7 +144,7 @@ export function DashboardView() {
       <h1>Dashboard</h1>
       {cards.length === 0 ? (
         <EmptyState title="No atomic knowledge yet">
-          Extract knowledge from your sources or quick notes, and add flashcards to it, to follow
+          Extract knowledge from your references or quick notes, and add flashcards to it, to follow
           your mastery here.
         </EmptyState>
       ) : (
@@ -176,9 +176,13 @@ export function DashboardView() {
             <StatTile
               label="Atomic knowledge"
               value={formatInteger(stats.knowledge)}
-              note={`${plural(cards.length, "flashcard")}, ${formatInteger(stats.unsourced)} needing a source`}
+              note={`${plural(cards.length, "flashcard")}, ${formatInteger(stats.unsourced)} needing a reference`}
             />
-            <StatTile label="Sources" value={formatInteger(stats.sources)} note="in the library" />
+            <StatTile
+              label="References"
+              value={formatInteger(stats.sources)}
+              note="in the library"
+            />
             <StatTile
               label="Reviewed over 30 days"
               value={formatPercent(stats.reviewRate)}

@@ -1,9 +1,9 @@
 /**
- * Eugenia's tasks in the background (§8.6, §11.2): the indexing of sources and the
+ * Eugenia's tasks in the background (§8.6, §11.2): the indexing of references and the
  * re-evaluation of the stale sub-wiki descriptions. They are queued and run while the user
  * keeps browsing; each one is saved as soon as it is done, without asking node by node.
  *
- * - Indexing: two sources at a time (each one reads its parts in parallel).
+ * - Indexing: two references at a time (each one reads its parts in parallel).
  * - Descriptions: one at a time, from the deepest node to the root, so that a parent is
  *   described from the new descriptions of its children.
  */
@@ -29,10 +29,10 @@ import { embeddingModel, hasAI, hasEmbeddings } from "./settings.ts";
 export type TaskKind = "index" | "summary";
 
 export interface Task {
-  /** Source identifier (indexing), `summary:<node>:<scope>` (description). */
+  /** Reference identifier (indexing), `summary:<node>:<scope>` (description). */
   key: string;
   kind: TaskKind;
-  /** Source indexed, or category described. */
+  /** Reference indexed, or category described. */
   nodeId: string;
   /** Description: its scope. */
   scope?: SummaryScope;
@@ -141,14 +141,14 @@ async function isAbort(error: unknown): Promise<boolean> {
 }
 
 // ---------------------------------------------------------------------------
-// Indexing of sources
+// Indexing of references
 // ---------------------------------------------------------------------------
 
 async function runIndexing(task: Task): Promise<boolean> {
   const { nodeId: sourceId, controller } = task;
   const { workspace, derived } = useWiki.getState();
   const node = derived?.tree.nodes.get(sourceId);
-  if (!workspace || !node || node.type !== "source") return false;
+  if (!workspace || !node || node.type !== "reference") return false;
   try {
     const state = await sourceIndexState(workspace, node);
     const context = await indexingContext(!node.isPublic, controller.signal, task.preset);
@@ -175,7 +175,7 @@ async function runIndexing(task: Task): Promise<boolean> {
 }
 
 /**
- * Stages the index (and the embeddings of its sections), then commits it if the source is
+ * Stages the index (and the embeddings of its sections), then commits it if the reference is
  * saved. The knowledge it proposes stays in the index, for the user to add to the wiki.
  */
 async function saveIndex(
@@ -185,7 +185,7 @@ async function saveIndex(
   root: KnowledgeNode,
 ): Promise<void> {
   const { workspace, stage, commit } = useWiki.getState();
-  // The source may have been renamed in the meantime: the index goes next to its page.
+  // The reference may have been renamed in the meantime: the index goes next to its page.
   const current = workspace?.tree.nodes.get(sourceId);
   if (!workspace || !current) return;
   const changes = await sourceIndexChanges(workspace, current, { model, text, root });
@@ -211,7 +211,7 @@ async function saveIndex(
       toast(`Index saved, without the embeddings of its sections: ${errorMessage(error)}`, "error");
     }
   }
-  // A source not saved yet: its index joins the pending changes, saved with it.
+  // A reference not saved yet: its index joins the pending changes, saved with it.
   const pending = useWiki.getState().workspace?.pending;
   if (pending && uncommittedPaths(pending).includes(current.indexPath)) {
     toast(`"${current.title}" is indexed: the index will be saved with your changes.`, "success");

@@ -134,9 +134,9 @@ function KeysEditor({ keys, onChange }: { keys: AIKeys; onChange(next: AIKeys): 
           placeholder="key from console.mistral.ai"
         />
         <span className="oe-help">
-          Enough for everything: Eugenia's conversations, the indexing of your sources, the search
-          by meaning and the transcription of recordings. Mistral offers free, rate-limited access:
-          create a key on{" "}
+          Enough for everything: Eugenia's conversations, the indexing of your references, the
+          search by meaning and the transcription of recordings. Mistral offers free, rate-limited
+          access: create a key on{" "}
           <a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener noreferrer">
             console.mistral.ai
           </a>
@@ -360,7 +360,7 @@ function ModelPicker({
 }
 
 /**
- * Model of the indexing of sources: a Mistral preset, from Ministral to Mistral Large, with or
+ * Model of the indexing of references: a Mistral preset, from Ministral to Mistral Large, with or
  * without reasoning, or another model of a provider whose key is given.
  */
 function IndexingEditor({ draft, onChange }: { draft: Settings; onChange(next: Settings): void }) {
@@ -410,7 +410,7 @@ function IndexingEditor({ draft, onChange }: { draft: Settings; onChange(next: S
         </span>
       ) : (
         <p className="muted small">
-          Give a Mistral key above to index your sources (without it, Eugenia's model does it).
+          Give a Mistral key above to index your references (without it, Eugenia's model does it).
         </p>
       )}
     </div>
@@ -566,18 +566,18 @@ export function SettingsView() {
         <ModelPicker use="transcription" draft={draft} onChange={setDraft} />
         <p className="muted small">
           A recording added to your library is transcribed into plain text, then indexed like any
-          other source.
+          other reference.
         </p>
       </section>
 
       <section className="section oe-card">
-        <h2 className="oe-card__title">Indexing of sources</h2>
+        <h2 className="oe-card__title">Indexing of references</h2>
         <p className="muted small">
-          Each source of your library is read once by a model and described as a tree of knowledge
-          (topics, ideas, arguments, examples, conclusions), with the knowledge worth extracting,
-          saved next to the source in your private repository, one page per node. Eugenia then
-          answers your questions from this index, at low cost, without reading the whole source
-          again. The index of a public source is published with it.
+          Each reference of your library is read once by a model and described as a tree of
+          knowledge (topics, ideas, arguments, examples, conclusions), with the knowledge worth
+          extracting, saved next to the reference in your private repository, one page per node.
+          Eugenia then answers your questions from this index, at low cost, without reading the
+          whole reference again. The index of a public reference is published with it.
         </p>
         <IndexingEditor draft={draft} onChange={setDraft} />
       </section>
@@ -607,8 +607,8 @@ export function SettingsView() {
       <section className="section oe-card">
         <h2 className="oe-card__title">Background tasks</h2>
         <p className="muted small">
-          Eugenia works in the background while you browse: she indexes your sources and keeps the
-          descriptions of your sub-wikis up to date, saving each result as soon as it is done.
+          Eugenia works in the background while you browse: she indexes your references and keeps
+          the descriptions of your sub-wikis up to date, saving each result as soon as it is done.
           Follow them, or start them yourself, in her <a href={href({ name: "tasks" })}>tasks</a>.
         </p>
         <label className="check">
@@ -619,7 +619,7 @@ export function SettingsView() {
               setDraft((d) => ({ ...d, ai: { ...d.ai, autoIndex: e.target.checked } }))
             }
           />
-          <span>Index each new source automatically (and again when its content changes).</span>
+          <span>Index each new reference automatically (and again when its content changes).</span>
         </label>
         <label className="check">
           <input

@@ -12,6 +12,8 @@ import { utf8 } from "./text.ts";
 export interface WikiFiles {
   readonly files: ReadonlyMap<string, RepoFile>;
   readText(path: string): Promise<string>;
+  /** For the files that are not text: the pictures shown in the graph. */
+  readBytes?(path: string): Promise<Uint8Array>;
 }
 
 export class OperationError extends Error {
@@ -25,7 +27,7 @@ const readOnly = (): never => {
 const storeOf = (wiki: WikiFiles): FileStore => ({
   list: async () => [...wiki.files.keys()],
   read: (path) => wiki.readText(path),
-  readBytes: async (path) => utf8(await wiki.readText(path)),
+  readBytes: async (path) => (await wiki.readBytes?.(path)) ?? utf8(await wiki.readText(path)),
   stamp: (path) => wiki.files.get(path)?.sha,
   write: readOnly,
   move: readOnly,
@@ -83,8 +85,8 @@ export function changesOf(
   return inTurn(repository, async (session) => {
     session.now = now instanceof Date ? () => now : now;
     try {
-      await operation();
-      return repository.changes.flatMap((change): FileChange[] => {
+      const changes = await repository.preview(operation);
+      return changes.flatMap((change): FileChange[] => {
         if (change.op === "write")
           return [{ op: "write", path: change.path, content: change.text }];
         if (change.op === "delete") return [change];
@@ -99,7 +101,6 @@ export function changesOf(
       throw error instanceof MoodError ? new OperationError(error.message) : error;
     } finally {
       session.now = undefined;
-      await repository.refresh({ discard: true });
     }
   });
 }

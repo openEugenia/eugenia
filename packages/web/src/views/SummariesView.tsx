@@ -115,8 +115,8 @@ export function SummariesView({ rootId }: { rootId?: string }) {
       <h1>Sub-wiki descriptions</h1>
       <p className="muted">
         Eugenia describes each sub-wiki from what it contains, from the most specific to the most
-        general. A description becomes stale when one of its sources changes; it is then offered for
-        regeneration, reviewed before being saved, and can be locked.
+        general. A description becomes stale when something it describes changes; it is then offered
+        for regeneration, reviewed before being saved, and can be locked.
       </p>
       <div className="toolbar">
         <div role="tablist" aria-label="Scope" className="toolbar">

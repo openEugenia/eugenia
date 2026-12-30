@@ -2,20 +2,21 @@
  * Common hierarchy of the three spaces. The wiki gives the structure; the library and
  * the discussions are placed in it:
  *
- * - a **source** is filed in a category of the wiki (`category` field, the root by default);
- * - a **discussion** is placed under the page it is about, or the source if it is about one of its
+ * - a **reference** is filed in a category of the wiki (`category` field, the root by default);
+ * - a **discussion** is placed under the page it is about, or the reference if it is about one of its
  *   sections. A discussion started from a flashcard is placed under its knowledge item.
  *
  * The files do not move: the hierarchy is computed from identifiers, so renaming or moving a
- * category does not touch its sources or discussions. Every element of the hierarchy (category,
- * knowledge item, source and the sections of its index, discussion) can be searched together.
+ * category does not touch its references or discussions. Every element of the hierarchy (category,
+ * knowledge item, reference and the sections of its index, discussion) can be searched together.
  */
 import type { DiscussionMeta } from "./discussion.ts";
 import {
   compareNodes,
   hierarchyAncestors,
   isCategory,
-  librarySources,
+  libraryReferences,
+  pageById,
   type WikiNode,
   type WikiTree,
 } from "./tree.ts";
@@ -30,7 +31,7 @@ export interface Hierarchy {
   placeOf: Map<string, string>;
   /** Discussions placed under each node, from newest to oldest. */
   discussionsAt: Map<string, PlacedDiscussion[]>;
-  /** Sources filed in each category, by title. */
+  /** References filed in each category, by title. */
   sourcesAt: Map<string, WikiNode[]>;
   /** Discussions by identifier. */
   discussionById: Map<string, PlacedDiscussion>;
@@ -42,7 +43,7 @@ export function discussionPlace(
   meta: Pick<DiscussionMeta, "about" | "scope">,
 ): string {
   for (const id of [meta.about, meta.scope]) {
-    const node = id ? tree.nodes.get(tree.sections.get(id)?.sourceId ?? id) : undefined;
+    const node = pageById(tree, id);
     if (!node || node.virtual) continue;
     if (node.type === "flashcard" && node.parentId) return node.parentId;
     return node.id;
@@ -70,7 +71,7 @@ export function buildHierarchy(tree: WikiTree, discussions: Iterable<PlacedDiscu
     if (entry.meta.id) discussionById.set(entry.meta.id, entry);
   }
   const sourcesAt = new Map<string, WikiNode[]>();
-  for (const source of librarySources(tree)) {
+  for (const source of libraryReferences(tree)) {
     if (!source.filedIn) continue;
     sourcesAt.set(source.filedIn, [...(sourcesAt.get(source.filedIn) ?? []), source]);
   }
@@ -98,9 +99,9 @@ export function discussionInBranch(
   return discussionAncestors(tree, hierarchy, path).some((n) => n.id === scopeId);
 }
 
-/** Number of sources filed in a branch (the category and its subcategories). */
+/** Number of references filed in a branch (the category and its subcategories). */
 export function sourcesInBranch(tree: WikiTree, categoryId: string): WikiNode[] {
-  return librarySources(tree).filter(
+  return libraryReferences(tree).filter(
     (s) =>
       s.filedIn !== undefined &&
       (s.filedIn === categoryId ||
@@ -109,7 +110,7 @@ export function sourcesInBranch(tree: WikiTree, categoryId: string): WikiNode[] 
 }
 
 /**
- * Category to file a source in, from the categories of the knowledge drawn from it: their
+ * Category to file a reference in, from the categories of the knowledge drawn from it: their
  * deepest common category; if they only share the root, the category that holds the most of
  * them (the first one on a tie). `parentOf` also knows the categories about to be created.
  */

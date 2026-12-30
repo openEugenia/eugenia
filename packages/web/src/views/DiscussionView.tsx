@@ -1,6 +1,6 @@
 /**
  * Personal discussion with Eugenia (§8.4): free discussion (from a page or not), quick note
- * (Eugenia immediately answers with candidate knowledge and source leads), saved question or
+ * (Eugenia immediately answers with candidate knowledge and reference leads), saved question or
  * quiz (read-only). Streamed answer, summary of the exchange, knowledge extraction. A
  * conversation is a tree of messages, one file each (§5.6): the window shows one branch — the
  * latest, or the one chosen — and goes on from its last message; the graph shows them all, in
@@ -13,6 +13,7 @@ import {
   branchOf,
   latestOf,
   newMessage,
+  pageById,
   readDiscussion,
   threadOf,
   type DiscussionDocument,
@@ -29,6 +30,7 @@ import {
   Spinner,
 } from "../components/common.tsx";
 import { Markdown } from "../components/Markdown.tsx";
+import { ReadingChoice } from "../components/ReadingChoice.tsx";
 import { taskContext } from "../lib/ai.ts";
 import {
   answer,
@@ -82,7 +84,7 @@ export function DiscussionView({
   const kind: DiscussionKind =
     doc?.fields.kind ?? (path ? "discussion" : (newKind ?? "discussion"));
   const aboutId = doc ? doc.fields.about : about;
-  const node = aboutId ? derived.tree.nodes.get(aboutId) : undefined;
+  const node = pageById(derived.tree, aboutId);
   const page = useText(node && !node.virtual ? node.indexPath : undefined);
   const [filePath, setFilePath] = useState<string | undefined>(path);
   // The message the discussion goes on from (its branch is shown): the latest, unless chosen.
@@ -177,7 +179,7 @@ export function DiscussionView({
   const send = async (typed?: string): Promise<void> => {
     const text = (typed ?? input).trim();
     if (!text || busy) return;
-    const current = doc ?? newConversation(text, { ...(node ? { about: node.id } : {}), kind });
+    const current = doc ?? newConversation(text, { ...(aboutId ? { about: aboutId } : {}), kind });
     const question = newMessage("user", text, { parent: last?.id ?? null });
     setInput("");
     setBusy(true);
@@ -199,8 +201,7 @@ export function DiscussionView({
     try {
       reply = await answer({
         derived,
-        node,
-        kind,
+        discussion: saved.doc.fields,
         history: branchOf(threadOf(saved.doc), asked.id),
         signal: controller.signal,
         onSearching: (on) => {
@@ -298,10 +299,10 @@ export function DiscussionView({
         {shown.length === 0 && !streaming && (
           <InfoBox>
             {kind === "note"
-              ? "Write down an idea, a fact you heard, something you are reading: Eugenia right away spots the atomic knowledge worth keeping, compares it with what your wiki already says and suggests sources of your library to back it."
+              ? "Write down an idea, a fact you heard, something you are reading: Eugenia right away spots the atomic knowledge worth keeping, compares it with what your wiki already says and suggests references of your library to back it."
               : node
-                ? "Ask a question about this page: Eugenia answers from your wiki only (knowledge, sources and their index, discussions), citing it. She can clarify a notion, link it to your other pages, summarize the exchange and offer to extract knowledge from it."
-                : "Talk with Eugenia about your knowledge: she answers from your wiki only (knowledge, sources and their index, discussions), citing it, and tells you when your wiki does not hold the answer."}
+                ? "Ask a question about this page: Eugenia answers from your wiki only (knowledge, references and their index, discussions), citing it. She can clarify a notion, link it to your other pages, summarize the exchange and offer to extract knowledge from it."
+                : "Talk with Eugenia about your knowledge: she answers from your wiki only (knowledge, references and their index, discussions), citing it, and tells you when your wiki does not hold the answer."}
           </InfoBox>
         )}
         {ends.length > 1 && (
@@ -391,6 +392,10 @@ export function DiscussionView({
             }}
             aria-label="Your message"
           />
+          <details className="small">
+            <summary>What Eugenia reads</summary>
+            <ReadingChoice />
+          </details>
           <div className="actions" style={{ justifyContent: "space-between" }}>
             <div className="actions actions--start">
               <button
@@ -411,7 +416,7 @@ export function DiscussionView({
                   filePath &&
                   navigate({
                     name: "extract",
-                    ...(node && node.type === "source" ? { id: node.id } : {}),
+                    ...(node && node.type === "reference" ? { id: node.id } : {}),
                     discussion: filePath,
                   })
                 }

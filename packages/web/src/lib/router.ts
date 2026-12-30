@@ -9,34 +9,34 @@ import { useSyncExternalStore } from "react";
 import {
   DISCUSSION_KINDS,
   PAGE_TYPES,
-  SOURCE_KINDS,
+  REFERENCE_KINDS,
   type DiscussionKind,
   type PageType,
-  type SourceKind,
+  type ReferenceKind,
 } from "@openeugenia/core";
 import { parseRepo, repoLabel, type RepoRef } from "./repo.ts";
 
 export type Route =
   /**
-   * The unified graph of the whole wiki. `at`: its active card (its identifier in the graph: a
-   * page, a part of an index, a discussion, a message, an answer to a flashcard); `open`: the
-   * activity open in a window over the graph — the page of a card, the editor, the library… —
-   * as its address in the app (`/n/<id>`, `/n/<id>/edit`, `/search?q=…`).
+   * The unified graph of the whole wiki. `at`: the address of its active card (see `Graph` of
+   * MooD: the identifier of a node, or `A/references/B` for B seen from the references of A);
+   * `open`: the activity open in a window over the graph — the page of a card, the editor, the
+   * library… — as its address in the app (`/n/<id>`, `/n/<id>/edit`, `/search?q=…`).
    */
   | ({ name: "root" } & GraphState)
-  /** Page; for a source, `section` points to a section of its index (`2.1`). */
+  /** Page; for a reference, `section` points to a section of its index (`2.1`). */
   | { name: "node"; id: string; section?: string }
   | { name: "edit"; id: string }
-  /** New page; a new source is filed in `category`. */
+  /** New page; a new reference is filed in `category`. */
   | { name: "new"; parentId: string; type: PageType; category?: string }
   /**
    * Extraction from a page (source, category…), a discussion, or a new text; `index`: from the
-   * knowledge proposed by the index of a source (`.` for the whole index, or a section).
+   * knowledge proposed by the index of a reference (`.` for the whole index, or a section).
    */
   | { name: "extract"; id?: string; discussion?: string; index?: string }
   /**
    * Quiz of a page: the flashcards of a branch of the wiki, or of the knowledge drawn from a
-   * source (`section`: from that part of its index).
+   * reference (`section`: from that part of its index).
    */
   | { name: "quiz"; id: string; section?: string }
   /**
@@ -46,15 +46,15 @@ export type Route =
   | { name: "discussion"; path?: string; about?: string; kind?: "note" }
   /** Discussions; `category`: those placed in a branch of the wiki. */
   | { name: "discussions"; kind?: DiscussionKind; q?: string; category?: string }
-  /** Library; `category`: the sources filed in a category (`unfiled`: at the root). */
-  | { name: "library"; kind?: SourceKind; q?: string; category?: string }
+  /** Library; `category`: the references filed in a category (`unfiled`: at the root). */
+  | { name: "library"; kind?: ReferenceKind; q?: string; category?: string }
   | { name: "ask"; id?: string }
   | { name: "dashboard" }
   | { name: "search"; q?: string }
   | { name: "settings" }
   | { name: "changes" }
   | { name: "summaries"; id?: string }
-  /** Eugenia's tasks in the background: indexes of the sources, descriptions to re-evaluate. */
+  /** Eugenia's tasks in the background: indexes of the references, descriptions to re-evaluate. */
   | { name: "tasks" }
   | { name: "new-wiki" }
   | { name: "not-found" };
@@ -143,10 +143,10 @@ function routeOf(path: string, query: URLSearchParams): Route {
       };
     }
     case "library": {
-      const kind = query.get("kind") as SourceKind | null;
+      const kind = query.get("kind") as ReferenceKind | null;
       return {
         name: "library",
-        ...(kind && SOURCE_KINDS.includes(kind) ? { kind } : {}),
+        ...(kind && REFERENCE_KINDS.includes(kind) ? { kind } : {}),
         ...optional("q", query.get("q")),
         ...optional("category", query.get("category")),
       };
@@ -292,13 +292,13 @@ export function graphActivity(route: Route): Route | null {
 }
 
 /**
- * The page a route is about: the page shown, edited, quizzed…; in the graph, the page of the
- * activity open over it, else of its active card, else its root.
+ * What a route is about: the page shown, edited, quizzed…; in the graph, that of the activity open
+ * over it, else the node of its active card (a page, but also a section, a discussion, a message).
  */
 export function routeNodeId(route: Route): string | undefined {
   switch (route.name) {
     case "root":
-      return routeNodeIdOf(graphActivity(route)) ?? pageOf(route.at);
+      return routeNodeIdOf(graphActivity(route)) ?? nodeAt(route.at);
     case "node":
     case "edit":
     case "extract":
@@ -319,15 +319,15 @@ function routeNodeIdOf(route: Route | null): string | undefined {
   return route ? routeNodeId(route) : undefined;
 }
 
-/**
- * The page of a card of the graph: itself, the source of a part of its index, the flashcard of
- * an answer.
- */
-function pageOf(at: string | undefined): string | undefined {
-  // (In the sources of an element: the source.)
-  const ref = at?.includes("~") ? at.slice(at.indexOf("~") + 1) : at;
-  if (!ref || /^(discussion|message|sources|discussions):/.test(ref)) return undefined;
-  return ref.replace(/^(answer|proposal|card):/, "").split("#")[0];
+/** The node of a card of the graph, or the one that a group or a proposal is under. */
+function nodeAt(at: string | undefined): string | undefined {
+  const steps = at?.split("/").filter((step) => step !== "" && !step.startsWith("+")) ?? [];
+  const id = steps.findLast((step) => !["references", "discussions", "shown"].includes(step));
+  try {
+    return id && decodeURIComponent(id);
+  } catch {
+    return undefined; // written by hand
+  }
 }
 
 /** Takes over an in-app navigation (true), or lets it happen (false). */

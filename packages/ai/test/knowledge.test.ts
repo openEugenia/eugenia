@@ -36,7 +36,7 @@ const leaf = (name: string, description = `About ${name}.`): KnowledgeNode => ({
   children: [],
 });
 
-describe("indexing a source", () => {
+describe("indexing a reference", () => {
   it("validates a recursive knowledge tree", () => {
     const tree = {
       name: "A",
@@ -48,7 +48,7 @@ describe("indexing a source", () => {
     expect(KnowledgeNodeSchema.safeParse({ name: "A", children: [] }).success).toBe(false);
   });
 
-  it("describes a short source in a single request", async () => {
+  it("describes a short reference in a single request", async () => {
     const tree = {
       name: "Photosynthesis",
       description: "Light into sugar.",
@@ -72,11 +72,11 @@ describe("indexing a source", () => {
     expect(progress.at(-1)).toEqual({ done: 1, total: 1 });
   });
 
-  it("reads a long source in parts, then gathers their topics", async () => {
-    // The words of the tree are in the source: nothing is left out as unfounded.
+  it("reads a long reference in parts, then gathers their topics", async () => {
+    // The words of the tree are in the reference: nothing is left out as unfounded.
     const paragraph = (n: number): string =>
       `Paragraph ${n}: first, second, origins, more, myths, astrology, whole. ${"word ".repeat(30)}`;
-    // The words of the tree are in the source: nothing is left out as unfounded.
+    // The words of the tree are in the reference: nothing is left out as unfounded.
     const text = Array.from({ length: 6 }, (_, i) => paragraph(i)).join("\n\n");
     const provider = new FakeProvider({
       json: [
@@ -94,7 +94,7 @@ describe("indexing a source", () => {
         },
         {
           name: "Lilith",
-          description: "The whole source.",
+          description: "The whole reference.",
           groups: [
             { name: "Origins", description: "Where it comes from.", members: ["P1.1", "p2.1"] },
             { name: "Astrology", description: "", members: ["P2.2", "P9.9"] },
@@ -114,7 +114,7 @@ describe("indexing a source", () => {
       "- P2.2 | Astrology | About Astrology.",
     );
     expect(result.name).toBe("Lilith");
-    expect(result.description).toBe("The whole source.");
+    expect(result.description).toBe("The whole reference.");
     // Duplicates merged within a group; a single-topic group keeps its topic; leftovers kept.
     expect(result.children.map((c) => c.name)).toEqual(["Origins", "Astrology", "Myths"]);
     expect(result.children[0]).toEqual({
@@ -152,7 +152,7 @@ describe("indexing a source", () => {
     expect(provider.calls[1]!.messages[0]!.content).toContain("<part>1 of 2</part>");
   });
 
-  it("keeps only what the source says", () => {
+  it("keeps only what the reference says", () => {
     // A two-line note on a Wikipedia article, completed by a small model with what it knows.
     const source =
       "# Wikipedia: Lilith\n\nArticle of the collaborative encyclopedia on the figure of Lilith, from Mesopotamian mythology to medieval Jewish traditions.";
@@ -315,15 +315,15 @@ describe("search in the common hierarchy", async () => {
     [...wiki.discussions].map(([path, meta]) => ({ path, meta })),
   );
 
-  it("goes from categories to sources, the sections of their index and discussions", async () => {
+  it("goes from categories to references, the sections of their index and discussions", async () => {
     const navigator = treeNavigator(view, "private", { hierarchy });
     const children = await navigator.children("REL");
     expect(children.map((c) => `${c.id}:${c.type}:${c.hasChildren}`)).toEqual([
       "K:knowledge:true",
-      "SRC:source:true",
-      "SEC:source:false",
+      "SRC:reference:true",
+      "SEC:reference:false",
     ]);
-    // The description of an indexed source is the summary of its index.
+    // The description of an indexed reference is the summary of its index.
     expect(children[1]!.description).toBe("From Mesopotamia to astrology.");
     expect((await navigator.children("K")).map((c) => c.id)).toEqual(["D"]);
     expect((await navigator.children("SRC")).map((c) => `${c.id} ${c.title}`)).toEqual([
@@ -335,7 +335,7 @@ describe("search in the common hierarchy", async () => {
     expect(await navigator.content(S.origins!)).toBe(
       "Lilith comes from Mesopotamia.\n\nKey facts:\n- Lilith comes from Mesopotamia.\n\nSubsections: Lilitu.",
     );
-    expect(await navigator.content("SRC")).toContain("Summary of the source (from its index)");
+    expect(await navigator.content("SRC")).toContain("Summary of the reference (from its index)");
     expect(await navigator.content("SRC")).not.toContain("Full text.");
     expect(await navigator.content("D")).toBe("Chat\n\nUser: Is Lilith a demon?");
     expect(await navigator.resolve(S["origins/lilitu"]!)).toMatchObject({
@@ -395,7 +395,7 @@ describe("search in the common hierarchy", async () => {
     });
   });
 
-  it("files the knowledge proposed by the index, or puts it in the category of the source", async () => {
+  it("files the knowledge proposed by the index, or puts it in the category of the reference", async () => {
     const candidates = [
       { title: "Lilitu", statement: "**Lilitu** are wind demons.", question: "Q?", answer: "A" },
       { title: "Origin", statement: "**Lilith** is Mesopotamian.", question: "Q?", answer: "A" },
@@ -407,7 +407,7 @@ describe("search in the common hierarchy", async () => {
           new_categories: [{ key: "n1", title: "Demons", parent: "REL", reason: "Groups demons." }],
           assignments: [
             { item: 1, category: "n1" },
-            // Outside the branch of the source ("Religion"): back to its category.
+            // Outside the branch of the reference ("Religion"): back to its category.
             { item: 2, category: "R" },
           ],
         },
@@ -419,11 +419,11 @@ describe("search in the common hierarchy", async () => {
     expect(plan.categories).toEqual([{ key: "new:1", title: "Demons", parent: "REL" }]);
     expect(plan.knowledge.map((k) => k.category)).toEqual(["new:1", "REL"]);
     expect(provider.calls[0]!.messages[0]!.content).toContain("Excerpt:\nSummary.");
-    // Only the branch of the source is offered.
+    // Only the branch of the reference is offered.
     expect(provider.calls[0]!.messages[0]!.content).not.toContain("- R |");
     expect(categoryOptions(view, 400, "REL").map((c) => c.path)).toEqual(["Root > Religion"]);
 
-    // Without an answer of Eugenia: the category of the source.
+    // Without an answer of Eugenia: the category of the reference.
     const failing = new FakeProvider({ json: [{ nothing: true }] });
     const fallback = await indexExtractionPlan({ provider: failing }, view, source, candidates);
     expect(fallback.categorized).toBe(false);
@@ -434,7 +434,7 @@ describe("search in the common hierarchy", async () => {
     const navigator = treeNavigator(view, "private", { hierarchy });
     const provider = new FakeProvider({
       json: [
-        // A section can only be read once its source has been explored.
+        // A section can only be read once its reference has been explored.
         { explore: ["SRC"], read: [S["black-moon"]!], enough: false },
         { explore: [], read: [S["black-moon"]!], enough: true },
       ],

@@ -1,12 +1,12 @@
 /**
  * A file added to the library from the graph (§8.1): a recording, a PDF or a text becomes a
- * source, its text as its content, filed in a category if given, saved in one commit, then
- * indexed like any other source. A recording, whatever its size, is only transcribed into plain
+ * reference, its text as its content, filed in a category if given, saved in one commit, then
+ * indexed like any other reference. A recording, whatever its size, is only transcribed into plain
  * text: the recording itself is never kept in the repository (beyond what the transcription
  * model takes at once, it is cut into parts, transcribed one after the other). A PDF or a text is
- * kept beside its source, as its original (a personal file, never published).
+ * kept beside its reference, as its original (a personal file, never published).
  */
-import { createPage, joinPath, type FileChange, type SourceKind } from "@openeugenia/core";
+import { createPage, joinPath, type FileChange, type ReferenceKind } from "@openeugenia/core";
 import { transcriptionProvider } from "./ai.ts";
 import { audioDuration, audioLimits, needsParts, splitAudio } from "./audio.ts";
 import { fileToBase64, safeFileName } from "./files.ts";
@@ -38,7 +38,7 @@ export function importKind(file: Pick<File, "name" | "type">): ImportKind | null
 /** What the import is doing, for the user. */
 export type ImportStep = "reading" | "splitting" | "transcribing" | "saving";
 
-/** The title of a source from its file name: without its extension, its separators as spaces. */
+/** The title of a reference from its file name: without its extension, its separators as spaces. */
 export function titleFromFileName(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? name;
   const dot = base.lastIndexOf(".");
@@ -76,9 +76,9 @@ async function transcribe(
 }
 
 /**
- * Adds a file to the library as a source (filed in `category`, if given): its text read (a
+ * Adds a file to the library as a reference (filed in `category`, if given): its text read (a
  * recording transcribed, and not kept), a PDF or a text kept beside it; saved in one commit, then
- * indexed. Returns the identifier of the new source.
+ * indexed. Returns the identifier of the new reference.
  */
 export async function importSourceFile(
   file: File,
@@ -94,22 +94,22 @@ export async function importSourceFile(
   const { workspace } = useWiki.getState();
   if (!workspace) throw new Error("No wiki open.");
   const library = workspace.tree.nodes.get(workspace.tree.libraryId)!;
-  // A new source is private unless the library and the configuration say otherwise.
+  // A new reference is private unless the library and the configuration say otherwise.
   const isPrivate = !(library.isPublic && workspace.config.default_visibility === "public");
   let text: string;
-  let sourceKind: SourceKind;
+  let referenceKind: ReferenceKind;
   if (kind === "audio") {
     text = await transcribe(file, isPrivate, options.onStep);
-    sourceKind = "audio";
+    referenceKind = "audio";
   } else if (kind === "pdf") {
     options.onStep?.("reading");
     const { pdfToText } = await import("./pdf.ts");
     text = (await pdfToText(file)).text;
-    sourceKind = "document";
+    referenceKind = "document";
   } else {
     options.onStep?.("reading");
     text = (await file.text()).trim();
-    sourceKind = "document";
+    referenceKind = "document";
   }
   options.onStep?.("saving");
   const { workspace: ws, stage, commit } = useWiki.getState();
@@ -121,8 +121,8 @@ export async function importSourceFile(
     parentPath: library.path,
     parentIsPublic: library.isPublic,
     title,
-    type: "source",
-    kind: sourceKind,
+    type: "reference",
+    kind: referenceKind,
     ...(fileName ? { file: fileName } : {}),
     ...(options.category && options.category !== ws.tree.rootId
       ? { category: options.category }
@@ -137,13 +137,13 @@ export async function importSourceFile(
       base64: await fileToBase64(file),
     });
   }
-  const message = `Source — ${title}`;
+  const message = `Reference — ${title}`;
   await stage(changes, message);
   await commit(
     message,
     changes.map((c) => c.path),
   );
-  // Indexed like any other source (if automatic indexing is on).
+  // Indexed like any other reference (if automatic indexing is on).
   void autoIndex([page.id]);
   return page.id;
 }

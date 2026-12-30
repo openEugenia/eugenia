@@ -1,11 +1,11 @@
 /**
- * Menu of the unified graph (§9.2, view 0): everything the app does beyond one card — search,
- * questions about the whole wiki, the library, the discussions, new pages and notes, the
- * extraction of knowledge from a text, the dashboard, the sub-wiki descriptions, Eugenia's tasks,
- * the changes and the synchronization, the settings, the other wikis. They open in a window over
- * the graph (see `GraphView`); the actions on one card are in its own window (`GraphDetails`).
+ * Menu of the graph (§9.2, view 0): everything the app does beyond one card — search, questions
+ * about the whole wiki, the library, the discussions, new pages and notes, the extraction of
+ * knowledge from a text, the dashboard, the sub-wiki descriptions, Eugenia's tasks, the changes
+ * and the synchronization, the settings, the other wikis — and what Eugenia reads to answer. They
+ * open in a window over the graph (see `GraphView`).
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Folder,
   GitCommit,
@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { useCanEdit, useDerived, useIsOwner } from "../lib/hooks.ts";
 import { href, navigate, openRepo } from "../lib/router.ts";
+import { ReadingChoice } from "./ReadingChoice.tsx";
 
 function Item({ to, icon, children }: { to: string; icon: ReactNode; children: ReactNode }) {
   return (
@@ -39,9 +40,9 @@ function Group({ label, children }: { label: string; children: ReactNode[] }) {
   const entries = children.filter(Boolean);
   if (entries.length === 0) return null;
   return (
-    <div className="graph-actions__group" role="group" aria-label={label}>
-      <span className="graph-card__label">{label}</span>
-      <div className="graph-actions__row">{entries}</div>
+    <div className="wiki-menu__group" role="group" aria-label={label}>
+      <span className="card-label">{label}</span>
+      <div className="wiki-menu__row">{entries}</div>
     </div>
   );
 }
@@ -51,12 +52,6 @@ export function WikiMenu({ onClose }: { onClose(): void }) {
   const owner = useIsOwner();
   const editable = useCanEdit();
   const [query, setQuery] = useState("");
-  // The search field first, once the window is open (it opens after this renders).
-  const field = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => field.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, []);
   const stale = owner
     ? [...derived.summaryStates.private.values(), ...derived.summaryStates.public.values()].filter(
         (s) => s === "stale" || s === "missing",
@@ -80,7 +75,8 @@ export function WikiMenu({ onClose }: { onClose(): void }) {
           aria-label="Search the wiki"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          ref={field}
+          // (The window gives it the keys.)
+          data-autofocus
         />
       </form>
       <Group label="Explore">
@@ -129,11 +125,11 @@ export function WikiMenu({ onClose }: { onClose(): void }) {
           ),
           editable && (
             <Item
-              key="source"
-              to={href({ name: "new", parentId: libraryId, type: "source" })}
+              key="reference"
+              to={href({ name: "new", parentId: libraryId, type: "reference" })}
               icon={<Plus aria-hidden="true" />}
             >
-              Source
+              Reference
             </Item>
           ),
           editable && (
@@ -220,6 +216,7 @@ export function WikiMenu({ onClose }: { onClose(): void }) {
           </a>,
         ]}
       </Group>
+      <ReadingChoice />
     </div>
   );
 }

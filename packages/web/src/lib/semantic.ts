@@ -1,6 +1,6 @@
 /**
  * Search by meaning (§14) across the common hierarchy: embeddings of the pages, of the sections
- * of the source indexes and of the messages of the discussions, each in the `_embedding.json` of
+ * of the reference indexes and of the messages of the discussions, each in the `_embedding.json` of
  * its folder, in the private repository; computation of the missing or stale ones by the
  * embedding provider (Mistral by default), and ranking of the elements by closeness of meaning to
  * a query.

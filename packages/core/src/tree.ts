@@ -8,7 +8,7 @@ import type { WikiConfig } from "./config.ts";
 import { Flashcard, Knowledge } from "./classes.ts";
 import { readFields, shortDescription, type PageFields } from "./pages.ts";
 import { basename, dirname, isReservedName, isUnder, joinPath } from "./text.ts";
-import type { PageType, Problem, RepoFile, SourceKind, Space, Visibility } from "./types.ts";
+import type { PageType, Problem, RepoFile, ReferenceKind, Space, Visibility } from "./types.ts";
 
 export interface WikiNode {
   id: string;
@@ -32,7 +32,7 @@ export interface WikiNode {
   tags: string[];
   created?: string;
   updated?: string;
-  /** Source or discussion the knowledge was extracted from. */
+  /** Reference or discussion the knowledge was extracted from. */
   extractedFrom?: string;
   description?: string;
   parentId: string | null;
@@ -45,26 +45,26 @@ export interface WikiNode {
   summaries: { private?: RepoFile; public?: RepoFile };
   /** Embedding of the page for semantic search (`_embedding.json`), never published. */
   embedding?: RepoFile;
-  /** Source: files of its index, in its `_index/` folder. */
+  /** Reference: files of its index, in its `_index/` folder. */
   sourceIndex?: SourceIndexFiles;
   /** Attached files (PDF, images…), including in subfolders that are not pages. */
   attachments: RepoFile[];
-  /** Source: kind, authors, URL, publication date and personal file. */
-  sourceKind?: SourceKind;
+  /** Reference: kind, authors, URL, publication date and personal file. */
+  referenceKind?: ReferenceKind;
   authors: string[];
   url?: string;
   published?: string;
   file?: string;
-  /** Source: category declared in its frontmatter (identifier of a wiki category). */
+  /** Reference: category declared in its frontmatter (identifier of a wiki category). */
   category?: string;
   /**
-   * Source: category it is filed in, in the common hierarchy of the wiki, the library and the
+   * Reference: category it is filed in, in the common hierarchy of the wiki, the library and the
    * discussions: the declared category if it exists, otherwise the root of the wiki.
    */
   filedIn?: string;
-  /** Knowledge: identifiers of the cited library sources. */
+  /** Knowledge: identifiers of the cited library references. */
   refs: string[];
-  /** Knowledge: at least one source is given (otherwise "needs a source"). */
+  /** Knowledge: at least one reference is given (otherwise "needs a reference"). */
   sourced: boolean;
 }
 
@@ -72,14 +72,14 @@ export interface WikiTree {
   config: WikiConfig;
   /** Root of the wiki. */
   rootId: string;
-  /** Root of the library (the sources folder, usually virtual). */
+  /** Root of the library (the references folder, usually virtual). */
   libraryId: string;
   nodes: Map<string, WikiNode>;
   /** Folder → page. */
   byPath: Map<string, WikiNode>;
   /** The `index.md` of each discussion, from newest to oldest (its folder starts with a date). */
   discussions: RepoFile[];
-  /** Source of each section of an index, by identifier of the section, with its place in it. */
+  /** Reference of each section of an index, by identifier of the section, with its place in it. */
   sections: Map<string, { sourceId: string; key: string }>;
   problems: Problem[];
 }
@@ -93,12 +93,12 @@ export interface TreeInput {
 export const SUMMARY_FILE = "_summary.md";
 export const PUBLIC_SUMMARY_FILE = "_summary.public.md";
 export const EMBEDDING_FILE = "_embedding.json";
-/** Folder of the index of a source: a tree of sections describing its content. */
+/** Folder of the index of a reference: a tree of sections describing its content. */
 export const SOURCE_INDEX_DIR = "_index";
 
-/** Files of the index of a source. */
+/** Files of the index of a reference. */
 export interface SourceIndexFiles {
-  /** `_index/index.md`: what the source says as a whole, the model and what it read. */
+  /** `_index/index.md`: what the reference says as a whole, the model and what it read. */
   root?: RepoFile;
   /** The root and its sections. */
   pages: RepoFile[];
@@ -157,7 +157,7 @@ function readPage(node: Node, type: PageType): { fields: PageFields; description
 
 function typeOf(node: Node, space: Space, isRoot: boolean): PageType {
   if (isRoot) return "category";
-  if (space === "library") return "source";
+  if (space === "library") return "reference";
   if (node instanceof Flashcard) return "flashcard";
   return node instanceof Knowledge ? "knowledge" : "category";
 }
@@ -228,7 +228,7 @@ export function buildTree({ config, files, repository }: TreeInput): WikiTree {
       type,
       title: fields.title || (isRoot ? virtualRoot(config, space).title : node.title),
       visibility,
-      // The root of the library is only a container: each source has its own visibility.
+      // The root of the library is only a container: each reference has its own visibility.
       isPublic:
         (isRoot && space === "library") || (visibility === "public" && (parent?.isPublic ?? true)),
       tags: fields.tags ?? [],
@@ -250,9 +250,9 @@ export function buildTree({ config, files, repository }: TreeInput): WikiTree {
     if (fields.updated) page.updated = fields.updated;
     if (fields.extracted_from) page.extractedFrom = fields.extracted_from;
     if (description) page.description = description;
-    if (type === "source") {
+    if (type === "reference") {
       if (fields.category) page.category = fields.category;
-      if (fields.kind) page.sourceKind = fields.kind;
+      if (fields.kind) page.referenceKind = fields.kind;
       if (fields.url) page.url = fields.url;
       if (fields.published) page.published = fields.published;
       if (fields.file) page.file = fields.file;
@@ -302,10 +302,10 @@ export function buildTree({ config, files, repository }: TreeInput): WikiTree {
     if (source && node.id) sections.set(node.id, { sourceId: source.id, key: sectionKey(node) });
   }
 
-  // Common hierarchy: each source is filed in a category of the wiki (the root by default).
+  // Common hierarchy: each reference is filed in a category of the wiki (the root by default).
   const root = byPath.get(config.root)!;
   for (const page of nodes.values()) {
-    if (page.type !== "source") continue;
+    if (page.type !== "reference") continue;
     const declared = page.category ? nodes.get(page.category) : undefined;
     page.filedIn = declared && isCategory(declared) ? declared.id : root.id;
   }
@@ -334,7 +334,7 @@ function pageAbove(byPath: ReadonlyMap<string, WikiNode>, dir: string): WikiNode
   return byPath.get("");
 }
 
-/** Place of a section in the index of its source: `origins/lilitu`. */
+/** Place of a section in the index of its reference: `origins/lilitu`. */
 export function sectionKey(section: Node): string {
   const reference = section.ancestors().find((a) => a instanceof Reference);
   const below = reference ? section.path.slice(reference.path.length + 1) : section.path;
@@ -349,6 +349,11 @@ export function moodNode(
   page: Pick<WikiNode, "path">,
 ): Node | undefined {
   return view.repository.at(page.path);
+}
+
+/** The page of an identifier; the reference, for a section of its index. */
+export function pageById(tree: WikiTree, id: string | undefined): WikiNode | undefined {
+  return id === undefined ? undefined : tree.nodes.get(tree.sections.get(id)?.sourceId ?? id);
 }
 
 export function getNode(tree: WikiTree, id: string): WikiNode {
@@ -406,39 +411,39 @@ export function isCategory(node: Pick<WikiNode, "space" | "type">): boolean {
   return node.space === "wiki" && node.type === "category";
 }
 
-/** Library sources. */
-export function librarySources(tree: WikiTree): WikiNode[] {
-  return [...tree.nodes.values()].filter((n) => n.type === "source");
+/** Library references. */
+export function libraryReferences(tree: WikiTree): WikiNode[] {
+  return [...tree.nodes.values()].filter((n) => n.type === "reference");
 }
 
 /**
- * Category a page belongs to in the common hierarchy: the category a source is filed in, the
+ * Category a page belongs to in the common hierarchy: the category a reference is filed in, the
  * parent of the other pages.
  */
 export function hierarchyParentId(tree: WikiTree, node: WikiNode): string | null {
-  if (node.type === "source") return node.virtual ? null : (node.filedIn ?? tree.rootId);
+  if (node.type === "reference") return node.virtual ? null : (node.filedIn ?? tree.rootId);
   return node.parentId;
 }
 
 /**
- * Ancestors in the common hierarchy, from the root of the wiki: for a source, the category it
+ * Ancestors in the common hierarchy, from the root of the wiki: for a reference, the category it
  * is filed in and its ancestors.
  */
 export function hierarchyAncestors(tree: WikiTree, node: WikiNode): WikiNode[] {
-  if (node.type !== "source") return ancestors(tree, node.id);
+  if (node.type !== "reference") return ancestors(tree, node.id);
   const category = node.filedIn ? tree.nodes.get(node.filedIn) : undefined;
   return category ? [...ancestors(tree, category.id), category] : [];
 }
 
-/** Sources filed directly in a category, by title. */
+/** References filed directly in a category, by title. */
 export function sourcesIn(tree: WikiTree, categoryId: string): WikiNode[] {
-  return librarySources(tree)
+  return libraryReferences(tree)
     .filter((s) => s.filedIn === categoryId)
     .sort(compareNodes);
 }
 
 /**
- * True if a page belongs to the branch of `scopeId` in the common hierarchy (a source filed in
+ * True if a page belongs to the branch of `scopeId` in the common hierarchy (a reference filed in
  * the branch counts).
  */
 export function isInBranch(tree: WikiTree, scopeId: string, node: WikiNode): boolean {
@@ -461,12 +466,12 @@ export function placementProblem(
 ): string | null {
   const parent = tree.nodes.get(parentId);
   if (!parent) return "Destination not found.";
-  if (node.type === "source") {
+  if (node.type === "reference") {
     return parent.id === tree.libraryId
       ? null
-      : "A source belongs in the library, which is a flat list.";
+      : "A reference belongs in the library, which is a flat list.";
   }
-  if (parent.space !== "wiki") return "The library only contains sources.";
+  if (parent.space !== "wiki") return "The library only contains references.";
   if (node.type === "flashcard") {
     return parent.type === "knowledge"
       ? null

@@ -31,14 +31,14 @@ wiki/                        the wiki: categories, atomic knowledge, flashcards
       index.md               an atomic knowledge item
       what-is-the-name-of-the-female/
         index.md             a flashcard on this knowledge item
-library/                     the library: the sources, flat
+library/                     the library: the references, flat
   index.md                   the library itself
   article-on-lilith/
-    index.md                 a source (filed in a category of the wiki)
+    index.md                 a reference (filed in a category of the wiki)
     article.pdf              its personal file (never published)
     _knowledge.md            knowledge to extract, proposed by its index
     _index/                  its index: a tree of the sections of its content
-      index.md               summary of the source
+      index.md               summary of the reference
       origins/
         index.md             a section (its subsections are in subfolders)
         _knowledge.md        knowledge to extract from this section
@@ -54,7 +54,7 @@ discussions/                 discussions, questions, quizzes and quick notes
   children are in its subfolders.
 - **Wiki**: a category contains subcategories and knowledge items; a knowledge item only contains
   flashcards; a flashcard contains nothing. `validate` reports misplaced pages.
-- **Library**: a flat list of sources, directly under `library/`. Each source is **filed** in a
+- **Library**: a flat list of references, directly under `library/`. Each reference is **filed** in a
   category of the wiki by its `category` field (§Common hierarchy): the files do not move.
 - **Discussions**: one folder per discussion, directly under `discussions/`; each message is in
   the folder of the message it answers (§Discussions).
@@ -105,9 +105,9 @@ that creates the categories and the knowledge.
 
 ```yaml
 type: knowledge
-extracted_from: 01M6BK4140P9T3R69AH4Y8K1PA   # originating source or discussion (optional)
+extracted_from: 01M6BK4140P9T3R69AH4Y8K1PA   # originating reference or discussion (optional)
 references:
-  - 01M6BK4140P9T3R69AH4Y8K1PA             # a source of the library
+  - 01M6BK4140P9T3R69AH4Y8K1PA             # a reference of the library
   - reference: 01M6DKS4209DK53G50GBPV3WD6  # the same, with the place where it says it
     locator: p. 12                         # page, chapter, timestamp…
   - description: Lecture at the Royal Institution   # something that is not in the library
@@ -123,8 +123,8 @@ See also [the Black Moon](../../science/astronomy/black-moon/index.md).
 
 The body starts with the **statement**: a simple, precise text, understandable without context.
 The **bold** part is the learning target. Free sections (`## Notes`…) may follow. The category of
-a knowledge item is its position in the tree. A knowledge item without any source is marked
-**"needs a source"**.
+a knowledge item is its position in the tree. A knowledge item without any reference is marked
+**"needs a reference"**.
 
 ### Flashcards
 
@@ -151,9 +151,9 @@ knowledge item's. Unknown sections are kept. The headings of wikis written in Fr
 (`## Réponse attendue`, `## Connaissance`) are also read. Mastery is not stored: it is
 recomputed, flashcard by flashcard, from the quizzes.
 
-### Sources
+### References
 
-A source of the library is a `reference` in the files:
+A reference of the library (a book, an article, a website…):
 
 ```yaml
 ---
@@ -171,13 +171,13 @@ visibility: private
 ```
 
 The body (excerpts, summary, reading notes, or the text of an imported PDF) is the text Eugenia
-indexes and extracts knowledge from. The page of a source lists the knowledge items that cite it
+indexes and extracts knowledge from. The page of a reference lists the knowledge items that cite it
 (`references`) or were extracted from it (`extracted_from`), and shows its index.
 
-`category` is the identifier of the wiki category the source deals with. Without it, or if it
-does not name a category (reported by `validate`), the source is at the root of the wiki.
+`category` is the identifier of the wiki category the reference deals with. Without it, or if it
+does not name a category (reported by `validate`), the reference is at the root of the wiki.
 
-A private source is published as its **bibliographic record** only: `id`, `type`, `kind`,
+A private reference is published as its **bibliographic record** only: `id`, `type`, `kind`,
 `title`, `authors`, `published_at`, `url` and `visibility: private`, without body, personal
 file, tags or other keys (§Generated public repository).
 
@@ -186,23 +186,23 @@ file, tags or other keys (§Generated public repository).
 The three spaces form a single tree, the **common hierarchy**: the wiki gives the structure, and
 the library and the discussions are placed in it, by identifier.
 
-- A **source** is filed in the category named by its `category` field (the root by default).
+- A **reference** is filed in the category named by its `category` field (the root by default).
 - A **discussion** is placed under the page it is about (`about`), otherwise at the root. A discussion started from a flashcard is placed
   under its knowledge item.
 
-The files never move: renaming or moving a category does not touch its sources or discussions.
-Deleting a page moves up what was placed in it: its sources are filed in its parent category,
-its discussions are attached to its parent (or, for a source, to its category).
+The files never move: renaming or moving a category does not touch its references or discussions.
+Deleting a page moves up what was placed in it: its references are filed in its parent category,
+its discussions are attached to its parent (or, for a reference, to its category).
 
-Eugenia searches every element of the hierarchy together (categories, knowledge items, sources
+Eugenia searches every element of the hierarchy together (categories, knowledge items, references
 and the sections of their index, discussions); quizzes are left out, since they hold the user's
 attempts, right or wrong.
 
-## Index of a source
+## Index of a reference
 
-The `_index/` folder of a source holds its **index**: a knowledge tree that describes the whole
-content of the source, generated once by a model, then read at low cost to answer questions.
-`_index/index.md` sums up the source:
+The `_index/` folder of a reference holds its **index**: a knowledge tree that describes the whole
+content of the reference, generated once by a model, then read at low cost to answer questions.
+`_index/index.md` sums up the reference:
 
 ```markdown
 ---
@@ -234,7 +234,7 @@ Astrologers compute the Black Moon in two ways: the mean Black Moon (averaged or
 true Black Moon (actual orbit).
 ```
 
-Beside a source or a section, `_knowledge.md` holds the **knowledge to extract** from it:
+Beside a reference or a section, `_knowledge.md` holds the **knowledge to extract** from it:
 
 ```markdown
 ---
@@ -252,34 +252,34 @@ The **Black Moon** is a point in the Moon's orbit around the Earth: its apogee.
 - Answer: The apogee of the Moon's orbit around the Earth.
 ```
 
-- The body of a section is its self-contained **description** — what the source says at this
-  place: up to about a hundred words when the source develops the part, never more than the
-  source says.
+- The body of a section is its self-contained **description** — what the reference says at this
+  place: up to about a hundred words when the reference develops the part, never more than the
+  reference says.
 - `_knowledge.md`: one `###` heading per knowledge item (its title), its statement (the learning
   target in bold), then its first flashcard (`- Question:` and `- Answer:`). This knowledge is
   only **proposed**: it enters the wiki when the user adds it (one item, or all of them, from the
-  source page or a section), as knowledge items citing the source (`references`,
-  `extracted_from`), each with its first flashcard, in the category of the source or below it. A
-  knowledge item of the wiki extracted from the source with the same title marks the proposal as
+  reference page or a section), as knowledge items citing the reference (`references`,
+  `extracted_from`), each with its first flashcard, in the category of the reference or below it. A
+  knowledge item of the wiki extracted from the reference with the same title marks the proposal as
   added.
-- The sections are ordered by `order`. A section has its own identifier, kept when the source is
+- The sections are ordered by `order`. A section has its own identifier, kept when the reference is
   indexed again if it is still there: discussions and answers can refer to it. In the addresses
   of the app, it is named by its folder path (`mean-and-true-black-moon`, `origins/lilitu`).
 - Text sent to the model: `# <title>`, the authors and the publication date, then the body in
-  Markdown (its headings show the plan of the source, which the tree follows); the URL is left
+  Markdown (its headings show the plan of the reference, which the tree follows); the URL is left
   out, so that the model reads the text instead of recalling the page. The index is **stale**
   when the fingerprint of this text (§Derived files) differs. The model only writes what the
-  source says, and the app checks it: a proposed knowledge item, or a sentence of a description,
-  whose content words are mostly absent from this text is dropped. A long source is read in
+  reference says, and the app checks it: a proposed knowledge item, or a sentence of a description,
+  whose content words are mostly absent from this text is dropped. A long reference is read in
   parts, whose main topics are then gathered.
-- Generated by the app (automatically for a new or changed source, on its page, or in the
+- Generated by the app (automatically for a new or changed reference, on its page, or in the
   background from Eugenia's tasks) or by `eugenia index`, with a Mistral model of your choice
   (Mistral Small without reasoning by default; Mistral Large, Mistral Small with reasoning,
   Ministral 14B and 8B). A new index replaces the previous one: its sections that no longer exist
   are deleted.
 - The sections are not pages of the library. They can be edited by hand, like any file.
-- The index of a public source is published with it, without the proposed knowledge; the index of
-  a private source never is.
+- The index of a public reference is published with it, without the proposed knowledge; the index of
+  a private reference never is.
 
 ## Derived files
 
@@ -335,10 +335,10 @@ Text of the description…
 }
 ```
 
-- Indexed nodes: categories, knowledge items, sources and the sections of their index, discussions
+- Indexed nodes: categories, knowledge items, references and the sections of their index, discussions
   and each of their messages. Flashcards are not: they repeat their knowledge item. Quizzes are
   not either: the answers they hold may be wrong.
-- Text sent to the model: title, authors (sources), tags, then content as plain text; for a
+- Text sent to the model: title, authors (references), tags, then content as plain text; for a
   section, where it is first (`Library › Article on Lilith › Origins`). Neither the other keys nor
   link URLs: moving a page or changing its visibility does not make its embedding stale.
 - The embedding is **stale** when the fingerprint of this text or the model differs; an embedding
@@ -396,7 +396,7 @@ Your wiki says that [Lilith](../../../../wiki/religion-and-beliefs/lilith/index.
 |---|---|
 | `type: discussion` | Free discussion with Eugenia about a page. |
 | `type: discussion`, `kind: question` | Saved question about a branch of the tree (`about`). |
-| `type: discussion`, `kind: note` | Quick note: Eugenia answers it with candidate knowledge and source leads. |
+| `type: discussion`, `kind: note` | Quick note: Eugenia answers it with candidate knowledge and references to look for. |
 | `type: quiz` | Review session: the trace mastery is recomputed from. |
 
 - A discussion appears on the page it is about, and is placed under it in the common hierarchy.
@@ -406,7 +406,7 @@ Your wiki says that [Lilith](../../../../wiki/religion-and-beliefs/lilith/index.
 
 ### Quizzes
 
-A quiz is about the category, the knowledge item or the source being reviewed; `asks` lists its
+A quiz is about the category, the knowledge item or the reference being reviewed; `asks` lists its
 flashcards. Each question starts a branch: the question, the answer of the user, then the feedback
 on it, which carries the **score**, from 0 to 1.
 
@@ -440,7 +440,7 @@ applies retroactively.
 **Relative** Markdown links to the `index.md` of the target page:
 `[Lilith](../lilith/index.md)`, including from one space to another (`../wiki/…` from a
 discussion). The app rewrites them when a page is renamed, moved or deleted (the link then
-becomes text). Deleting a source turns its citations into free references (its title). On
+becomes text). Deleting a reference turns its citations into plain descriptions (its title). On
 publication, a link to something that is not published becomes text.
 
 ## Configuration (`.notes/config.yml`)
@@ -449,7 +449,7 @@ publication, a link to something that is not published becomes text.
 format: 3                           # version of the format
 title: My wiki
 root: wiki/                         # the wiki
-library: library/                   # the source library
+library: library/                   # the library
 discussions: discussions/           # the discussions
 private_repo: alice/eugenia-wiki    # copied to the public repository (owner detection)
 default_visibility: private
@@ -470,17 +470,17 @@ Personal settings (token, API keys, AI provider) are never in the repository.
 3. A public page cannot have a private ancestor (`validate` and the publication refuse it).
 4. Making a page public does not make its descendants public (the app offers to include them).
 5. Making a page private makes all its descendants private.
-6. Each library source has its own visibility (private by default). A private source is published
+6. Each library reference has its own visibility (private by default). A private reference is published
    as its bibliographic record only (title, kind, authors, date, URL), so that public knowledge
    can still cite it; its content, personal file, index and tags stay private. The category of a
-   source is only published if the category is public.
+   reference is only published if the category is public.
 
 ## Generated public repository
 
 The public repository, written by the publication only, contains the public pages of the wiki
-and the library (without personal files of sources, nor links or references to anything
-unpublished), the indexes of public sources (`_index/`), the bibliographic records of private
-sources, the attached files of the public pages, the public descriptions renamed `_summary.md`,
+and the library (without personal files of references, nor links or references to anything
+unpublished), the indexes of public references (`_index/`), the bibliographic records of private
+references, the attached files of the public pages, the public descriptions renamed `_summary.md`,
 the discussions marked public (never quizzes), a reduced configuration, a `README.md` and
 `.notes/index.json`:
 
@@ -510,7 +510,7 @@ Format 2 is the one of Eugenia before MooD. Its owner converts it once, either w
 - with the command line, in a clone of the private repository: `eugenia migrate` (`--dry-run` shows
   what it would do), then review the changes and commit them.
 
-Pages, sources, flashcards, discussions and quizzes are kept with their identifiers, and mastery
+Pages, references, flashcards, discussions and quizzes are kept with their identifiers, and mastery
 stays the same. What was derived is kept too, up to date if it was, except the embeddings of the
 discussions, to compute again. What changes in the files:
 

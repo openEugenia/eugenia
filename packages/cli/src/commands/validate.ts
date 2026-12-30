@@ -20,7 +20,7 @@ export async function validateCommand(options: ValidateOptions, log: Logger): Pr
     const count = (type: string): number => pages.filter((n) => n.type === type).length;
     const unsourced = pages.filter((n) => n.type === "knowledge" && !n.sourced).length;
     log.info(
-      `${count("knowledge")} knowledge item(s), ${unsourced} of which need a source, ${count("flashcard")} flashcard(s), ${count("category")} category(ies), ${count("source")} source(s), ${wiki.tree.discussions.length} discussion(s); ${pages.filter((n) => n.isPublic).length} public page(s).`,
+      `${count("knowledge")} knowledge item(s), ${unsourced} of which need a reference, ${count("flashcard")} flashcard(s), ${count("category")} category(ies), ${count("reference")} reference(s), ${wiki.tree.discussions.length} discussion(s); ${pages.filter((n) => n.isPublic).length} public page(s).`,
     );
     if (problems.length === 0) log.info(green("No problem found."));
     else reportProblems(log, problems);

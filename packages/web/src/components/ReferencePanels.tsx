@@ -1,6 +1,6 @@
 /**
- * The library in the common hierarchy (§5.10, §8.6): the category a source is filed in, the
- * index of a source (its knowledge tree, browsed like the wiki), and the sources filed in a
+ * The library in the common hierarchy (§5.10, §8.6): the category a reference is filed in, the
+ * index of a reference (its knowledge tree, browsed like the wiki), and the references filed in a
  * category.
  */
 import { useEffect, useState } from "react";
@@ -35,9 +35,9 @@ import { errorMessage, toast } from "../store/ui.ts";
 import { useWiki } from "../store/wiki.ts";
 import { Markdown } from "./Markdown.tsx";
 import { NodePicker } from "./NodePicker.tsx";
-import { SourceKindIcon, Spinner, VisibilityBadge } from "./common.tsx";
+import { ReferenceKindIcon, Spinner, VisibilityBadge } from "./common.tsx";
 
-/** Files a source in a category (`null`: at the root), in one commit. */
+/** Files a reference in a category (`null`: at the root), in one commit. */
 export async function fileSource(source: WikiNode, category: WikiNode | null): Promise<void> {
   const { workspace, stage, commit } = useWiki.getState();
   if (!workspace) return;
@@ -53,8 +53,8 @@ export async function fileSource(source: WikiNode, category: WikiNode | null): P
   );
 }
 
-/** Category a source is filed in, and the button to file it elsewhere. */
-export function SourceFiling({ node }: { node: WikiNode }) {
+/** Category a reference is filed in, and the button to file it elsewhere. */
+export function ReferenceFiling({ node }: { node: WikiNode }) {
   const derived = useDerived();
   const editable = useCanEdit();
   const [picker, setPicker] = useState(false);
@@ -90,7 +90,7 @@ export function SourceFiling({ node }: { node: WikiNode }) {
         <NodePicker
           open
           title={`File "${node.title}" in…`}
-          hint="The category of the wiki this source deals with: it then appears in this category, and questions about it search it."
+          hint="The category of the wiki this reference deals with: it then appears in this category, and questions about it search it."
           tree={derived.tree}
           filter={(n) => isCategory(n) && n.id !== node.filedIn}
           onClose={() => setPicker(false)}
@@ -106,11 +106,11 @@ export function SourceFiling({ node }: { node: WikiNode }) {
 
 export const INDEX_STATUS_LABELS: Record<SourceIndexStatus, string> = {
   current: "Up to date",
-  stale: "The source changed since it was indexed",
+  stale: "The reference changed since it was indexed",
   missing: "Not indexed",
 };
 
-/** Progress of the indexing of a source, if it is queued or running. */
+/** Progress of the indexing of a reference, if it is queued or running. */
 export function IndexingProgress({ sourceId }: { sourceId: string }) {
   const job = useTasks((s) => s.tasks[sourceId]);
   if (!job) return null;
@@ -120,10 +120,10 @@ export function IndexingProgress({ sourceId }: { sourceId: string }) {
       {job.status === "queued"
         ? "Waiting to be indexed…"
         : job.assembling
-          ? "Gathering the parts of the source…"
+          ? "Gathering the parts of the reference…"
           : job.total > 1
-            ? `Reading the source: part ${Math.min(job.done + 1, job.total)} of ${job.total}…`
-            : "Eugenia is reading the source…"}
+            ? `Reading the reference: part ${Math.min(job.done + 1, job.total)} of ${job.total}…`
+            : "Eugenia is reading the reference…"}
       <button
         type="button"
         className="oe-button oe-button--ghost oe-button--sm"
@@ -135,7 +135,7 @@ export function IndexingProgress({ sourceId }: { sourceId: string }) {
   );
 }
 
-/** Address of a section of the index of a source (`""`: the source itself). */
+/** Address of a section of the index of a reference (`""`: the reference itself). */
 export function sectionHref(sourceId: string, key: string): string {
   return key
     ? href({ name: "node", id: sourceId, section: key })
@@ -181,7 +181,7 @@ export function IndexCards({
  * Knowledge proposed by a node of the index (and, in a count, by the nodes below it). It is not
  * in the wiki until the user adds it: one item or all of them in one click, without review, or
  * reviewed first in the extraction. What is already in the wiki links to it. It is filed in the
- * category of the source or below it.
+ * category of the reference or below it.
  */
 export function ProposedKnowledge({ source, node }: { source: WikiNode; node: SourceIndexNode }) {
   const derived = useDerived();
@@ -190,7 +190,7 @@ export function ProposedKnowledge({ source, node }: { source: WikiNode; node: So
   const [adding, setAdding] = useState<string | null>(null);
   const all = indexKnowledge(node).map((k) => k.candidate);
   if (all.length === 0) return null;
-  // Knowledge of the wiki drawn from this source, by title.
+  // Knowledge of the wiki drawn from this reference, by title.
   const inWiki = new Map<string, WikiNode>();
   for (const n of derived.tree.nodes.values()) {
     if (n.type === "knowledge" && (n.extractedFrom === source.id || n.refs.includes(source.id))) {
@@ -287,7 +287,7 @@ export function ProposedKnowledge({ source, node }: { source: WikiNode; node: So
 }
 
 /**
- * Index of a source on its page: state, generation in the background, summary of the source,
+ * Index of a reference on its page: state, generation in the background, summary of the reference,
  * knowledge to extract and the sections, to browse like the wiki.
  */
 export function SourceIndexPanel({ node }: { node: WikiNode }) {
@@ -317,7 +317,7 @@ export function SourceIndexPanel({ node }: { node: WikiNode }) {
     <section className="section" id="source-index">
       <div className="section__head">
         <h2>
-          <ListTree aria-hidden="true" className="inline-icon" /> Index of the source
+          <ListTree aria-hidden="true" className="inline-icon" /> Index of the reference
         </h2>
         {editable && configured && !job && (
           <button
@@ -325,7 +325,7 @@ export function SourceIndexPanel({ node }: { node: WikiNode }) {
             className="oe-button oe-button--ghost oe-button--sm"
             onClick={() => indexSourceNode(node.id)}
           >
-            <RefreshCw aria-hidden="true" /> {index ? "Index again" : "Index this source"}
+            <RefreshCw aria-hidden="true" /> {index ? "Index again" : "Index this reference"}
           </button>
         )}
       </div>
@@ -348,7 +348,7 @@ export function SourceIndexPanel({ node }: { node: WikiNode }) {
               ) : (
                 <>
                   Add a Mistral key in the <a href={href({ name: "settings" })}>settings</a> to
-                  index your sources.
+                  index your references.
                 </>
               ))}
           </p>
@@ -356,9 +356,9 @@ export function SourceIndexPanel({ node }: { node: WikiNode }) {
       )}
       {!index && !job && (
         <p className="muted small">
-          An index describes the whole content of a source as a tree of knowledge, browsed like your
-          wiki, and proposes the knowledge worth extracting. Eugenia answers your questions from it,
-          without reading the whole source again.
+          An index describes the whole content of a reference as a tree of knowledge, browsed like
+          your wiki, and proposes the knowledge worth extracting. Eugenia answers your questions
+          from it, without reading the whole reference again.
         </p>
       )}
       {index && (
@@ -374,7 +374,7 @@ export function SourceIndexPanel({ node }: { node: WikiNode }) {
   );
 }
 
-/** Sources filed in a category, with their count in the whole branch. */
+/** References filed in a category, with their count in the whole branch. */
 export function CategorySources({ node }: { node: WikiNode }) {
   const derived = useDerived();
   const owner = useIsOwner();
@@ -382,19 +382,19 @@ export function CategorySources({ node }: { node: WikiNode }) {
   const direct = sourcesIn(derived.tree, node.id);
   const isRoot = node.id === derived.tree.rootId;
   const all = isRoot ? direct : sourcesInBranch(derived.tree, node.id);
-  // At the root: the sources not filed in a category yet.
+  // At the root: the references not filed in a category yet.
   if (all.length === 0 && (!editable || isRoot)) return null;
   return (
     <section className="section">
       <div className="section__head">
-        <h2>{isRoot ? "Sources to file in a category" : "Sources"}</h2>
+        <h2>{isRoot ? "References to file in a category" : "References"}</h2>
         <div className="actions">
           {all.length > direct.length && (
             <a
               className="oe-button oe-button--ghost oe-button--sm"
               href={href({ name: "library", category: node.id })}
             >
-              {plural(all.length, "source")} in this branch
+              {plural(all.length, "reference")} in this branch
             </a>
           )}
           {editable && (
@@ -403,11 +403,11 @@ export function CategorySources({ node }: { node: WikiNode }) {
               href={href({
                 name: "new",
                 parentId: derived.tree.libraryId,
-                type: "source",
+                type: "reference",
                 category: node.id,
               })}
             >
-              <Plus aria-hidden="true" /> Add a source
+              <Plus aria-hidden="true" /> Add a reference
             </a>
           )}
         </div>
@@ -415,14 +415,14 @@ export function CategorySources({ node }: { node: WikiNode }) {
       {direct.length === 0 ? (
         <p className="muted small">
           {isRoot
-            ? "No source waiting to be filed."
-            : "No source is filed directly in this category."}
+            ? "No reference waiting to be filed."
+            : "No reference is filed directly in this category."}
         </p>
       ) : (
         <ul className="link-list">
           {direct.map((s) => (
             <li key={s.id}>
-              <SourceKindIcon kind={s.sourceKind} />
+              <ReferenceKindIcon kind={s.referenceKind} />
               <a href={href({ name: "node", id: s.id })}>{s.title}</a>
               {s.sourceIndex?.root && (
                 <ListTree aria-label="Indexed" className="inline-icon muted" />

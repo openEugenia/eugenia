@@ -157,7 +157,8 @@ export function parseProposals(body: string): KnowledgeCandidate[] {
     });
 }
 
-function readProposals(repository: Repository, node: Node): KnowledgeCandidate[] {
+/** Knowledge to extract from a source, or from a section of its index. */
+export function readProposals(repository: Repository, node: Node): KnowledgeCandidate[] {
   const file = repository.read(joinPath(node.path, PROPOSALS_FILE));
   return file === undefined ? [] : parseProposals(MarkdownDocument.parse(file).content);
 }

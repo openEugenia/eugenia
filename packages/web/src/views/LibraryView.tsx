@@ -1,6 +1,6 @@
 /**
- * Library: the sources the knowledge comes from (books, articles, websites, PDFs…), with
- * filters. Each source is filed in a category of the wiki (common hierarchy) and shows the
+ * Library: the references the knowledge comes from (books, articles, websites, PDFs…), with
+ * filters. Each reference is filed in a category of the wiki (common hierarchy) and shows the
  * knowledge items that cite it.
  */
 import { useMemo, useState } from "react";
@@ -9,16 +9,16 @@ import {
   hierarchyAncestors,
   isCategory,
   isInBranch,
-  librarySources,
-  SOURCE_KINDS,
-  type SourceKind,
+  libraryReferences,
+  REFERENCE_KINDS,
+  type ReferenceKind,
   type WikiNode,
 } from "@openeugenia/core";
 import {
   EmptyState,
   RecordBadge,
-  SOURCE_KIND_LABELS,
-  SourceKindIcon,
+  REFERENCE_KIND_LABELS,
+  ReferenceKindIcon,
   UnsourcedBadge,
   VisibilityBadge,
 } from "../components/common.tsx";
@@ -38,7 +38,7 @@ function hostOf(url: string | undefined): string | undefined {
   }
 }
 
-/** Filter value of the sources not filed in a category yet. */
+/** Filter value of the references not filed in a category yet. */
 const UNFILED = "unfiled";
 
 export function LibraryView({
@@ -46,7 +46,7 @@ export function LibraryView({
   q,
   category,
 }: {
-  kind?: SourceKind;
+  kind?: ReferenceKind;
   q?: string;
   category?: string;
 }) {
@@ -56,7 +56,7 @@ export function LibraryView({
   const [query, setQuery] = useState(q ?? "");
   const [tag, setTag] = useState<string | null>(null);
   const [sort, setSort] = useState<Sort>("recent");
-  const sources = useMemo(() => librarySources(derived.tree), [derived.tree]);
+  const sources = useMemo(() => libraryReferences(derived.tree), [derived.tree]);
   const uses = (n: WikiNode): number => derived.knowledgeBySource.get(n.id)?.length ?? 0;
   const unsourced = useMemo(
     () => [...derived.tree.nodes.values()].filter((n) => n.type === "knowledge" && !n.sourced),
@@ -64,9 +64,9 @@ export function LibraryView({
   );
 
   const counts = useMemo(() => {
-    const out = new Map<SourceKind | "all", number>([["all", sources.length]]);
+    const out = new Map<ReferenceKind | "all", number>([["all", sources.length]]);
     for (const s of sources) {
-      const k = s.sourceKind ?? "other";
+      const k = s.referenceKind ?? "other";
       out.set(k, (out.get(k) ?? 0) + 1);
     }
     return out;
@@ -82,7 +82,7 @@ export function LibraryView({
       ? [...hierarchyAncestors(derived.tree, filed).filter((a) => a.id !== rootId), filed]
       : [];
   };
-  // Categories holding sources (in their branch), for the filter.
+  // Categories holding references (in their branch), for the filter.
   const categories = useMemo(() => {
     const ids = new Set<string>();
     for (const s of sources) for (const c of placeOf(s)) ids.add(c.id);
@@ -102,7 +102,7 @@ export function LibraryView({
   const visible = useMemo(() => {
     const words = normalizeTerm(query.trim()).split(/\s+/).filter(Boolean);
     const list = sources.filter((s) => {
-      if (kind && (s.sourceKind ?? "other") !== kind) return false;
+      if (kind && (s.referenceKind ?? "other") !== kind) return false;
       if (category === UNFILED && placeOf(s).length > 0) return false;
       if (category && category !== UNFILED && !isInBranch(derived.tree, category, s)) return false;
       if (tag && !s.tags.includes(tag)) return false;
@@ -125,7 +125,7 @@ export function LibraryView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sources, kind, tag, query, sort, category, derived.knowledgeBySource]);
 
-  const setKind = (next: SourceKind | undefined): void =>
+  const setKind = (next: ReferenceKind | undefined): void =>
     navigate(
       {
         name: "library",
@@ -152,10 +152,10 @@ export function LibraryView({
         <div>
           <h1>Library</h1>
           <p className="muted">
-            The sources of your knowledge: books, articles, websites, videos, documents. Each one is
-            filed in a category of your wiki, and the atomic knowledge items point to them.
+            The references of your knowledge: books, articles, websites, videos, documents. Each one
+            is filed in a category of your wiki, and the atomic knowledge items point to them.
             {!owner &&
-              " Private sources only show their bibliographic record (title, kind, authors, date, URL)."}
+              " Private references only show their bibliographic record (title, kind, authors, date, URL)."}
           </p>
         </div>
         {editable && (
@@ -165,11 +165,11 @@ export function LibraryView({
               href={href({
                 name: "new",
                 parentId: derived.tree.libraryId,
-                type: "source",
+                type: "reference",
                 ...(category && category !== UNFILED ? { category } : {}),
               })}
             >
-              <Plus aria-hidden="true" /> Add a source
+              <Plus aria-hidden="true" /> Add a reference
             </a>
             <a className="oe-button oe-button--secondary" href={href({ name: "extract" })}>
               <FileUp aria-hidden="true" /> Import a text or a PDF
@@ -184,7 +184,7 @@ export function LibraryView({
       {owner && unsourced.length > 0 && (
         <div className="oe-alert oe-alert--warning section">
           <strong className="oe-alert__title">
-            {plural(unsourced.length, "knowledge item")} needing a source
+            {plural(unsourced.length, "knowledge item")} needing a reference
           </strong>
           <ul className="link-list">
             {unsourced.slice(0, 6).map((k) => (
@@ -218,7 +218,7 @@ export function LibraryView({
           >
             All <span className="chip__count">{counts.get("all") ?? 0}</span>
           </button>
-          {SOURCE_KINDS.filter((k) => counts.get(k)).map((k) => (
+          {REFERENCE_KINDS.filter((k) => counts.get(k)).map((k) => (
             <button
               key={k}
               type="button"
@@ -226,7 +226,7 @@ export function LibraryView({
               aria-pressed={kind === k}
               onClick={() => setKind(kind === k ? undefined : k)}
             >
-              <SourceKindIcon kind={k} /> {SOURCE_KIND_LABELS[k]}{" "}
+              <ReferenceKindIcon kind={k} /> {REFERENCE_KIND_LABELS[k]}{" "}
               <span className="chip__count">{counts.get(k)}</span>
             </button>
           ))}
@@ -282,7 +282,7 @@ export function LibraryView({
           to extract from it directly.
         </EmptyState>
       ) : visible.length === 0 ? (
-        <p className="muted">No source matches these filters.</p>
+        <p className="muted">No reference matches these filters.</p>
       ) : (
         <ul className="library-list">
           {visible.map((s) => {
@@ -292,13 +292,13 @@ export function LibraryView({
               <li key={s.id}>
                 <a className="library-item oe-card" href={href({ name: "node", id: s.id })}>
                   <span className="library-item__icon">
-                    <SourceKindIcon kind={s.sourceKind} />
+                    <ReferenceKindIcon kind={s.referenceKind} />
                   </span>
                   <span className="library-item__main">
                     <span className="library-item__title">{s.title}</span>
                     <span className="library-item__meta">
                       {[
-                        SOURCE_KIND_LABELS[s.sourceKind ?? "other"],
+                        REFERENCE_KIND_LABELS[s.referenceKind ?? "other"],
                         s.authors.join(", "),
                         s.published,
                         host,

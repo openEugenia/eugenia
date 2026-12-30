@@ -1,6 +1,6 @@
 /**
  * Questions about the tree (§8.5). The search covers the whole common hierarchy of the scope:
- * categories and knowledge, the sources filed in them (and the sections of their index), the
+ * categories and knowledge, the references filed in them (and the sections of their index), the
  * discussions placed in them. Eugenia goes down the tree from the descriptions (tree search),
  * starting from the elements closest in meaning to the question (exhaustive search, with search
  * by meaning set up), then answers from what she read only, citing it.
@@ -26,7 +26,7 @@ import { commitDiscussion, newConversation, saveMessages } from "../lib/conversa
 import { elementLink } from "../lib/discussions.ts";
 import { peekHandoff, takeHandoff } from "../lib/handoff.ts";
 import { useCanEdit, useDerived, useIsOwner, useReveal } from "../lib/hooks.ts";
-import { branchInvolvesPrivate, hierarchyNavigator, semanticCandidates } from "../lib/retrieval.ts";
+import { branchInvolvesPrivate, chosenSearch, hierarchyNavigator } from "../lib/retrieval.ts";
 import { href, navigate } from "../lib/router.ts";
 import { hasEmbeddings } from "../lib/settings.ts";
 import { useSettings } from "../store/settings.ts";
@@ -108,14 +108,10 @@ export function AskView({ id }: { id?: string }) {
       const involvesPrivate = owner && branchInvolvesPrivate(derived, scope.id);
       const context = await taskContext(involvesPrivate, controller.signal);
       const navigator = hierarchyNavigator(derived, owner);
-      // Exhaustive search: without search by meaning, the tree search alone remains.
-      const candidates = await semanticCandidates(derived, owner, text, scope.id, {
+      const { candidates, maxRounds } = await chosenSearch(derived, owner, text, scope.id, {
         limit: 10,
+        maxRounds: 4,
         signal: controller.signal,
-      }).catch((error: unknown) => {
-        if (isAbortError(error)) throw error;
-        toast(`Search by meaning unavailable: ${errorMessage(error)}`, "error");
-        return [];
       });
       const entries = new Map<string, TreeEntry>();
       const resolve = async (eid: string): Promise<TreeEntry | undefined> => {
@@ -132,6 +128,7 @@ export function AskView({ id }: { id?: string }) {
         navigator,
         candidates,
         autoRead: 3,
+        maxRounds,
       })) {
         if (event.type === "found" || event.type === "explore" || event.type === "read") {
           const titles = await Promise.all(
@@ -197,9 +194,9 @@ export function AskView({ id }: { id?: string }) {
         </button>
       </p>
       <p className="muted small">
-        Eugenia searches the whole tree of this scope: knowledge, the sources filed in it (and the
-        index of their content), the discussions. She answers from what she finds there only, and
-        cites it.
+        Eugenia searches the whole tree of this scope: knowledge, the references filed in it (and
+        the index of their content), the discussions. She answers from what she finds there only,
+        and cites it.
         {owner && !hasEmbeddings(settings) && (
           <>
             {" "}
